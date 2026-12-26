@@ -24,12 +24,14 @@ func startMockServer(tb testing.TB, handler func(req *protocol.Request) *protoco
 	codec := tcp.NewProtocolCodec(protocol.CodecTypeJSON, protocol.CompressTypeNone)
 
 	// 停止函数
+	var workers sync.WaitGroup
 	stop := func() {
 		listener.Close()
+		workers.Wait()
 	}
 
 	// 启动服务
-	go func() {
+	workers.Go(func() {
 		for {
 			conn, err := listener.Accept()
 			if err != nil {
@@ -37,7 +39,7 @@ func startMockServer(tb testing.TB, handler func(req *protocol.Request) *protoco
 			}
 
 			// 处理连接
-			go func(conn net.Conn) {
+			workers.Go(func() {
 				defer conn.Close()
 
 				// 读取请求
@@ -58,9 +60,9 @@ func startMockServer(tb testing.TB, handler func(req *protocol.Request) *protoco
 				} else {
 					tb.Logf("处理请求 ID=%d 成功", req.ID)
 				}
-			}(conn)
+			})
 		}
-	}()
+	})
 
 	return addr, stop, nil
 }

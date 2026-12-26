@@ -635,7 +635,10 @@ func (p *ConnectionPool) GetWithContext(ctx context.Context) (*PooledConnection,
 	p.mu.RUnlock()
 
 	select {
-	case conn := <-p.pool:
+	case conn, ok := <-p.pool:
+		if !ok {
+			return nil, fmt.Errorf("connection pool is closed")
+		}
 		if conn.IsHealthy() && !conn.IsExpired(p.opts.MaxIdleTime, p.opts.MaxLifetime) {
 			return conn, nil
 		}
@@ -668,17 +671,15 @@ func (p *ConnectionPool) createNewConnectionWithContext(ctx context.Context) (*P
 			}
 
 			waitCtx, cancel := context.WithTimeout(ctx, timeout)
-			conn, ok := func() (*PooledConnection, bool) {
-				defer cancel()
-				select {
-				case c := <-p.pool:
-					return c, true
-				case <-waitCtx.Done():
-					return nil, false
+			var conn *PooledConnection
+			select {
+			case conn = <-p.pool:
+				cancel()
+				if conn == nil {
+					return nil, fmt.Errorf("connection pool is closed")
 				}
-			}()
-
-			if !ok {
+			case <-waitCtx.Done():
+				cancel()
 				return nil, fmt.Errorf("wait for connection timeout after %v: %w", timeout, waitCtx.Err())
 			}
 
@@ -722,35 +723,34 @@ func (p *ConnectionPool) Put(conn *PooledConnection) {
 
 	atomic.AddInt64(&p.stats.putCount, 1)
 
+	if conn.IsHealthy() && !conn.IsExpired(p.opts.MaxIdleTime, p.opts.MaxLifetime) && p.returnIdle(conn) {
+		return
+	}
+	p.discard(conn)
+}
+
+// Hold the read lock through the send so Close cannot close the channel
+// between the check and the return, including during background maintenance.
+func (p *ConnectionPool) returnIdle(conn *PooledConnection) bool {
 	p.mu.RLock()
+	defer p.mu.RUnlock()
 	if p.closed {
-		p.mu.RUnlock()
-		conn.Close()
-		atomic.AddInt64(&p.stats.closeCount, 1)
-		return
+		return false
 	}
-	p.mu.RUnlock()
-
-	if !conn.IsHealthy() || conn.IsExpired(p.opts.MaxIdleTime, p.opts.MaxLifetime) {
-		conn.Close()
-		atomic.AddInt64(&p.stats.closeCount, 1)
-
-		p.mu.Lock()
-		p.currentSize--
-		p.mu.Unlock()
-		return
-	}
-
 	select {
 	case p.pool <- conn:
+		return true
 	default:
-		conn.Close()
-		atomic.AddInt64(&p.stats.closeCount, 1)
-
-		p.mu.Lock()
-		p.currentSize--
-		p.mu.Unlock()
+		return false
 	}
+}
+
+func (p *ConnectionPool) discard(conn *PooledConnection) {
+	conn.Close()
+	atomic.AddInt64(&p.stats.closeCount, 1)
+	p.mu.Lock()
+	p.currentSize--
+	p.mu.Unlock()
 }
 
 func (p *ConnectionPool) cleanupRoutine() {
@@ -764,36 +764,30 @@ func (p *ConnectionPool) cleanupRoutine() {
 	}
 }
 
-func (p *ConnectionPool) cleanup() {
-	var toCheck []*PooledConnection
-
+func (p *ConnectionPool) takeIdle() []*PooledConnection {
+	var idle []*PooledConnection
 	for {
 		select {
-		case conn := <-p.pool:
-			toCheck = append(toCheck, conn)
+		case conn, ok := <-p.pool:
+			if !ok {
+				return idle
+			}
+			idle = append(idle, conn)
 		default:
-			goto check
+			return idle
 		}
 	}
+}
 
-check:
-	keepCount := 0
-	for _, conn := range toCheck {
-		if conn.IsExpired(p.opts.MaxIdleTime, p.opts.MaxLifetime) {
-			conn.Close()
-			atomic.AddInt64(&p.stats.closeCount, 1)
-
-			p.mu.Lock()
-			p.currentSize--
-			p.mu.Unlock()
-		} else {
-			p.pool <- conn
-			keepCount++
+func (p *ConnectionPool) cleanup() {
+	for _, conn := range p.takeIdle() {
+		if conn.IsExpired(p.opts.MaxIdleTime, p.opts.MaxLifetime) || !p.returnIdle(conn) {
+			p.discard(conn)
 		}
 	}
 
 	p.mu.Lock()
-	if p.currentSize < p.opts.MinSize {
+	if !p.closed && p.currentSize < p.opts.MinSize {
 		toCreate := p.opts.MinSize - p.currentSize
 		for i := 0; i < toCreate; i++ {
 			conn, err := p.createConnection()
@@ -823,28 +817,9 @@ func (p *ConnectionPool) healthCheckRoutine() {
 }
 
 func (p *ConnectionPool) healthCheck() {
-	var toCheck []*PooledConnection
-
-	for {
-		select {
-		case conn := <-p.pool:
-			toCheck = append(toCheck, conn)
-		default:
-			goto check
-		}
-	}
-
-check:
-	for _, conn := range toCheck {
-		if conn.IsHealthy() {
-			p.pool <- conn
-		} else {
-			conn.Close()
-			atomic.AddInt64(&p.stats.closeCount, 1)
-
-			p.mu.Lock()
-			p.currentSize--
-			p.mu.Unlock()
+	for _, conn := range p.takeIdle() {
+		if !conn.IsHealthy() || !p.returnIdle(conn) {
+			p.discard(conn)
 		}
 	}
 }

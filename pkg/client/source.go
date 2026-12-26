@@ -18,7 +18,7 @@ import (
 // not in a branch the caller has to reason about.
 type connSource interface {
 	// acquire returns a pooled connection ready to carry req. The caller owns
-	// the returned connection: Release it on success, Close it on failure.
+	// the returned connection: always Release it, closing it first on failure.
 	acquire(ctx context.Context, req *protocol.Request) (*pool.PooledConnection, error)
 	// Close releases the resources held by the source.
 	Close() error

@@ -151,13 +151,14 @@ func (c *Client) callOnce(ctx context.Context, req *protocol.Request) (*protocol
 		return nil, err
 	}
 
+	// Release also accounts for a discarded connection. Closing the socket
+	// alone would permanently consume one slot after a failed send.
+	defer conn.Release()
 	resp, err := conn.Client.SendRequest(ctx, req)
 	if err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("send: %w", err)
 	}
-	conn.Release()
-
 	if resp.IsError() {
 		return nil, unmapError(resp)
 	}
