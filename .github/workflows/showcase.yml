@@ -1,0 +1,50 @@
+name: Release RPCinGo showcase
+on:
+  push:
+    tags: ['showcase-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.repository == 'ecstasoy/RPCinGo'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Rebuild at the recorded commit
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^showcase-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          recording="$PWD/examples/playground/recordings/showcase.json"
+          revision=$(jq -er 'select(.modified == false) | .revision' "$recording")
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$revision" HEAD
+          git worktree add --detach "$RUNNER_TEMP/recorded" "$revision"
+          cd "$RUNNER_TEMP/recorded"
+          go test -race ./examples/playground ./pkg/loadbalancer
+          scripts/export-playground.sh --release "$recording" "$RUNNER_TEMP/replay"
+      - name: Verify and publish package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset="$GITHUB_REF_NAME.json"
+          node scripts/package-replay.mjs "$RUNNER_TEMP/replay" "$asset"
+          sha256sum "$asset" > "$asset.sha256"
+          sha256sum --check "$asset.sha256"
+          revision=$(jq -r .revision "$RUNNER_TEMP/replay/manifest.json")
+          gh release create "$GITHUB_REF_NAME" "$asset" "$asset.sha256" --verify-tag --latest=false \
+            --title "RPCinGo showcase ${GITHUB_REF_NAME#showcase-v}" \
+            --notes "Recorded at $revision · SHA-256 $(cut -d ' ' -f1 "$asset.sha256")"

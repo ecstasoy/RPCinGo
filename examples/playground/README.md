@@ -436,3 +436,15 @@ Each cycle allows 15 seconds for B to disappear from the client view.
 The first 40 calls on A/C must split 20/20 without errors. On restart, the
 first 60 calls with all three candidates must split 20/20/20 without errors.
 The test allows 10 seconds for recovery including those 60 calls.
+
+### Versioned site package
+
+The reviewed input in `recordings/showcase.json` is a sanitized capture from a
+clean, published ancestor. Make the recording from that ancestor and commit
+the file afterwards. This keeps the revision in the data independent of the
+commit adding the file. Run the release export from the original checkout.
+
+Pushing a `showcase-vX.Y.Z` tag tests the recorded revision, re-exports the
+same requests and publishes a sorted JSON file map with its SHA-256 checksum.
+The site verifies the supplied package digest before importing the embedded
+subset. Publishing does not update the site or require a new Gorder run.
