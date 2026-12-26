@@ -78,7 +78,11 @@
       <input type="range" id="seek" min="0" value="0" aria-label="实验时间轴">
       <output id="elapsed" for="seek"></output>
     </fieldset>
-    <div class="record-note"><span id="chapter">正在读取实验记录…</span><select id="jump" aria-label="跳转到关键调用" hidden></select></div>
+    <div class="record-note">
+      <div id="milestones" role="group" aria-label="关键事件" hidden></div>
+      <div id="chapter"><span id="call-index">正在读取实验记录…</span> <span id="call-result"></span> <span id="call-duration"></span></div>
+      <p id="call-context"></p>
+    </div>
   </section>
   <div class="lab-toolbar live-only">
     <div class="lab-group">
@@ -246,7 +250,7 @@
 <dialog id="guide" aria-labelledby="guide-title">
   <div class="bar"><h2 id="guide-title">使用指南</h2><button id="dismiss" aria-label="关闭指南"><svg><use href="#close"/></svg></button></div>
   <div class="guide replay-only">
-    <h3>浏览实测记录</h3><p>选择场景后，点击播放、拖动时间轴或跳转到关键调用。监控数据按最近 3 秒滚动统计，回退时同步还原。</p>
+    <h3>浏览实测记录</h3><p>点击播放或拖动时间轴。宕机、熔断和一致性哈希场景会高亮当前阶段。点击事件可暂停并定位到对应调用。监控数据按最近 3 秒滚动统计。</p>
     <h3>策略对比</h3><p>选择集群规模，按调用序号对比四种策略下相同数量的成功调用。哈希实验还在 B 摘除后重放同一组键，等待摘除时的探测请求不计入分布。</p>
     <h3>拆解一条调用</h3><p>点击链路步骤可暂停播放，查看该步骤的数据和 Go 源码。调用总耗时、候选顺序、选中节点与结果来自实测。监控中的连线表示流量方向。</p>
     <h3>在本机运行</h3><p>安装 Go 1.25 以上版本并启动本地 etcd，在 RPCinGo 仓库根目录执行下面的命令，再打开终端打印的地址，即可调整集群和注入故障。</p>

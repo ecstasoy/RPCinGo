@@ -10,6 +10,8 @@ const player = (() => {
   let manifest, scenario, index = 0, request = 0, animation = 0;
   const seconds = us => (us / 1e6).toFixed(2);
   const seek = $("seek");
+  const results = {"rpc-error":"请求 B 失败","injected-error":"服务端返回错误",rejected:"客户端本地拒绝"};
+  let milestones = [], activeStop;
 
   let size = 3;
   const file = name => "data/"+name+(size===3?"":"-"+size)+".json";
@@ -83,9 +85,17 @@ const player = (() => {
     seek.value = i;
     seek.setAttribute("aria-valuetext",en ? "Call "+call.number+", "+seconds(f.atUs)+" seconds" : "调用 "+call.number+"，"+seconds(f.atUs)+" 秒");
     $("elapsed").textContent = seconds(f.atUs)+" / "+seconds(end)+" s";
-    $("chapter").textContent = "#"+call.number+" / "+frames.length+" · "+
-      (tx(errors[call.outcome]) || (en?"Node "+call.node+" replied":"节点 "+call.node+" 响应成功"))+" · "+duration(call);
-    $("jump").value = "";
+    const active = milestones.findLast(stop=>stop.i<=i);
+    if (active!==activeStop) {
+      activeStop?.button.removeAttribute("aria-current");
+      active?.button.setAttribute("aria-current","step");
+      activeStop = active;
+    }
+    $("call-index").textContent = "#"+call.number+" / "+frames.length;
+    label($("call-result"),results[call.outcome] || (en?"Node "+call.node+" replied":"节点 "+call.node+" 响应成功"),
+      call.outcome==="success"?"good":"bad");
+    $("call-duration").textContent = duration(call);
+    $("call-context").textContent = explain(f);
     if (!animation) syncLocation();
     $("run-play").querySelector("span").textContent = tx(animation?"暂停":"播放");
     $("run-play").querySelector("use").setAttribute("href",animation?"#pause":"#play");
@@ -120,48 +130,98 @@ const player = (() => {
     paint(from);
   }
 
-  function chapters(x) {
-    const options = [new Option(tx("跳转到关键调用"),"")];
+  // The independent registry poll and client watch can report removal in
+  // either order. Derive both the ordering and shared stops from this run.
+  function chapters(x, initial) {
+    const frames = x.frames, stops = new Map();
     function add(title, predicate) {
-      const i = x.frames.findIndex(predicate);
-      if (i>=0) options.push(new Option(tx(title)+" · #"+(i+1),String(i)));
+      const i = frames.findIndex(predicate);
+      if (i<0) return;
+      const at = frames[i].atUs;
+      const stop = stops.get(at) || {i, labels:[]};
+      stop.labels.push(tx(title));
+      stops.set(at,stop);
     }
-    if (x.name==="failover") {
-      add("B 进程退出",f=>f.down==="B");
-      add("首次调用失败",f=>f.call.outcome==="rpc-error");
-      add("候选集移除 B",f=>!f.nodes[1].candidate);
-      add("注册表移除 B",f=>!f.nodes[1].registered);
-      const down = x.frames.findIndex(f=>f.down==="B");
-      add("B 再次响应",(f,i)=>i>down && f.call.node==="B" && f.call.reply);
+    if (x.name==="failover" || x.name==="hash") {
+      const down = frames.findIndex(f=>f.down==="B");
+      add("B 宕机",f=>f.down==="B");
+      add("移出候选集",f=>!f.nodes[1].candidate);
+      if (x.name==="failover") {
+        add("首次失败",f=>f.call.outcome==="rpc-error");
+        add("注册表移除 B",f=>!f.nodes[1].registered);
+        add("B 再次响应",(f,i)=>i>down && f.call.node==="B" && f.call.reply);
+      } else {
+        // When arriving from the ring, follow the chosen key if it moved.
+        const chosen = frames[initial]?.call.key;
+        const first = frames.find(f=>f.call.node==="B" && f.call.key===chosen) ||
+          frames.find(f=>f.call.node==="B");
+        if (first) {
+          const key = first.call.key;
+          const moved = frames.find(f=>f.call.key===key && f.call.node!=="B");
+          add("首次选中 B",f=>f===first);
+          add("同键仍选 B",f=>f!==first && f.call.key===key && f.call.node==="B");
+          if (moved) add((en?"Key moves to ":"同键改投 ")+moved.call.node,f=>f===moved);
+        }
+      }
     } else if (x.name==="breaker") {
       add("注入错误",f=>f.fault);
-      add("进入 OPEN",f=>f.breaker.state==="OPEN");
-      add("首次本地拒绝",f=>f.call.outcome==="rejected");
+      add("熔断开启",f=>f.breaker.state==="OPEN");
+      add("首次拒绝",f=>f.call.outcome==="rejected");
       add("清除故障",f=>!f.fault && f.breaker.state==="OPEN");
       add("半开探测",f=>f.breaker.state==="HALF_OPEN");
       add("恢复放行",f=>f.call.before==="HALF_OPEN" && f.call.after==="CLOSED");
-    } else if (x.name==="hash") {
-      const keys = manifest.scenarios.find(s=>s.name==="baseline").calls/3;
-      add("同键再次选址",f=>f.call.number===keys+1);
-      add("B 进程退出",f=>f.down==="B");
-      add("候选集移除 B",f=>!f.nodes[1].candidate);
-      add(en?"Remap "+keys+" keys":"重新映射 "+keys+" 个键",f=>f.call.number===x.frames.length-keys+1);
-    } else if (x.name==="random" || x.name==="weighted") {
-      add("前 6 次调用",f=>f.call.number===6);
-      add("前 30 次调用",f=>f.call.number===30);
-      add(en?"All "+x.frames.length+" calls":"全部 "+x.frames.length+" 次调用",f=>f===x.frames.at(-1));
-    } else {
-      add("完成首轮选址",f=>f.call.number===size);
-      add("轮询结束",f=>f===x.frames.at(-1));
     }
-    $("jump").replaceChildren(...options);
-    $("jump").hidden = options.length<2;
+    milestones = [...stops.values()].sort((a,b)=>a.i-b.i);
+    const group = $("milestones");
+    group.replaceChildren(...milestones.map(stop=>{
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = stop.labels.join(en?" · ":"，");
+      button.title = "#"+(stop.i+1)+" · "+seconds(frames[stop.i].atUs)+" s";
+      button.setAttribute("aria-label",button.textContent+" · "+button.title);
+      button.onclick = ()=>go(stop.i);
+      stop.button = button;
+      return button;
+    }));
+    group.dataset.count = milestones.length;
+    group.hidden = !milestones.length;
+  }
+
+  function explain(f) {
+    const c = f.call, b = f.nodes[1];
+    if (scenario.name==="breaker") {
+      if (c.after==="HALF_OPEN") return tx("第一次探测成功，再成功一次就恢复放行。");
+      if (c.after==="OPEN") {
+        if (c.before!=="OPEN") return tx("本次调用触发熔断。");
+        return tx(f.fault?"请求在客户端被拒绝，没有发出 RPC。":"故障已清除，熔断器仍在等待冷却结束。");
+      }
+      if (f.fault) return tx("服务端正在返回注入的错误。");
+      return tx(index>=milestones.at(-1)?.i?"两次探测均成功，已恢复正常调用。":"熔断器关闭，正常放行。");
+    }
+    if (scenario.name==="hash") {
+      const key = c.key+" · ";
+      const original = scenario.frames.find(frame=>frame.call.key===c.key);
+      if (original.call.node!==c.node)
+        return key+(en?"After B left, this key moved to "+c.node+".":"B 移除后，同一个键从 B 迁移到 "+c.node+"。");
+      if (!f.down) {
+        if (original!==f) return key+(en?"This key still routes to "+c.node+".":"同一个键仍选中节点 "+c.node+"。");
+        return key+(en?"This key routes to "+c.node+".":"该键选中节点 "+c.node+"。");
+      }
+      if (!b.candidate && !b.registered)
+        return key+(en?"B left the candidate list. This key stayed on "+c.node+".":"B 已移出候选集，该键仍由节点 "+c.node+" 处理。");
+    } else if (scenario.name!=="failover") return "";
+    if (!b.running) {
+      if (b.candidate) return tx("B 已退出，客户端的候选列表中仍有 B。");
+      return tx(b.registered?"客户端已移除 B，注册表的这次采样里仍有 B。":"客户端和注册表都已移除 B。");
+    }
+    if (!b.candidate) return tx("B 已重启，等待客户端更新候选列表。");
+    return tx(index===milestones.at(-1)?.i?"B 重启后第一次成功响应请求。":"B 正在运行，客户端可以选中它。");
   }
 
   function failure(text) {
     $("warning").hidden = false;
     $("warning").textContent = tx(text);
-    $("chapter").textContent = tx("记录不可用");
+    $("call-index").textContent = tx("记录不可用");
   }
 
   async function select(name, initial=0) {
@@ -172,9 +232,12 @@ const player = (() => {
     samples = [];
     step = 3;
     $("transport").disabled = true;
-    $("jump").hidden = $("raw-data").hidden = $("warning").hidden = true;
+    $("milestones").hidden = $("raw-data").hidden = $("warning").hidden = true;
+    $("milestones").replaceChildren();
+    activeStop = undefined;
     body.classList.add("no-record");
-    $("chapter").textContent = tx("正在读取实验记录…");
+    $("call-index").textContent = tx("正在读取实验记录…");
+    for (const field of ["call-result","call-duration","call-context"]) $(field).textContent = "";
     strategy.value=buttons.some(b=>b.dataset.run===name)?"":name;
     strategy.classList.toggle("chosen",!!strategy.value);
     for (const b of buttons) b.setAttribute("aria-pressed",b.dataset.run===name);
@@ -185,7 +248,7 @@ const player = (() => {
       scenario = x;
       seek.max = x.frames.length-1;
       $("raw-data").href = asset(path);
-      chapters(x);
+      chapters(x, initial);
       paint(Math.min(initial,x.frames.length-1));
       body.classList.remove("no-record");
       $("transport").disabled = $("raw-data").hidden = false;
@@ -215,7 +278,6 @@ const player = (() => {
         b.onclick = ()=>select(b.dataset.run);
       }
       $("run-play").onclick = ()=>animation?pause():play(index===scenario.frames.length-1?0:index);
-      $("jump").onchange = e=>{if(e.target.value!=="")go(Number(e.target.value))};
       seek.oninput = ()=>go(Number(seek.value));
       document.addEventListener("visibilitychange",()=>{if(document.hidden)pause()},listenerOptions);
       $("help").addEventListener("click",pause,listenerOptions);

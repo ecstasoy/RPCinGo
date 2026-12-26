@@ -24,9 +24,13 @@ async function check(browser) {
     else await page.selectOption("#strategy",name);
     await page.locator('#raw-data[href="data/'+name+'.json"]:visible').waitFor();
   };
+  const stops = page.locator("#milestones button");
   const jump = async label => {
-    const option = page.locator("#jump option").filter({hasText:label});
-    await page.selectOption("#jump", await option.getAttribute("value"));
+    const button = stops.filter({hasText:label});
+    await button.click();
+    assert.equal(await button.getAttribute("aria-current"), "step");
+    assert.equal(await text("#run-play span"), "播放");
+    assert.ok((await text("#chapter")).startsWith((await button.getAttribute("title")).split(" · ")[0]+" /"));
   };
   const seek = i => page.locator("#seek").evaluate((el,i)=>{
     el.value=i;
@@ -36,6 +40,8 @@ async function check(browser) {
   await page.goto(base.href);
   await page.locator("#run-play:enabled").waitFor();
   assert.equal(await text("#attempt"), "调用 #1");
+  assert.equal(await stops.count(),0);
+  assert.equal(await page.locator("#jump").count(),0);
   assert.doesNotMatch(await page.locator("body").innerText(), /本地预览|录制时有未提交改动|流量按最近 3 秒统计/);
   assert.equal(await page.locator("#configure").isVisible(), false);
   assert.equal(await page.locator("#back-call,#next-call,#rewind,#speed,#parameters").count(),0);
@@ -78,6 +84,11 @@ async function check(browser) {
   await page.locator("#journey:visible").waitFor();
   assert.equal(await page.locator("#strategy").inputValue(),"hash");
   assert.ok((await text("#evidence")).includes(key));
+  assert.equal(await stops.count(),5);
+  await jump("首次选中 B");
+  assert.ok((await text("#evidence")).includes(key));
+  await jump("同键改投");
+  assert.ok((await text("#call-context")).includes(key));
   assert.match(await text("#filepath"),/consistent.go/);
   await click('a[href="#compare"]');
   await click("#compare-play");
@@ -90,10 +101,17 @@ async function check(browser) {
   assert.equal(await text("#attempt"),"调用 #6");
   assert.match(await text("#evidence"),/A 3.*B 2.*C 1/);
   assert.match(await text("#filepath"),/weighted.go/);
+  assert.equal(await stops.count(),0);
   await run("random");
+  assert.equal(await stops.count(),0);
   assert.match(await text("#filepath"),/random.go/);
   await run("failover");
-  await jump("首次调用失败");
+  assert.equal(await stops.count(),4);
+  await click("#run-play");
+  await jump("B 宕机，首次失败");
+  const failed = await text("#chapter");
+  await page.waitForTimeout(120);
+  assert.equal(await text("#chapter"),failed);
   assert.equal(await text("#outcome"),"失败");
   await click('a[href="#monitor"]');
   assert.match(await text("#nodes"),/已停止/);
@@ -103,7 +121,12 @@ async function check(browser) {
   assert.equal(await page.locator("#events li").count(),1);
   assert.doesNotMatch(await text("#events"),/退出|重启/);
   await run("breaker");
-  await jump("首次本地拒绝");
+  assert.equal(await stops.count(),6);
+  await jump("首次拒绝");
+  await page.locator("#seek").press("ArrowLeft");
+  assert.equal(await text("#milestones [aria-current=step]"),"熔断开启");
+  await page.locator("#seek").press("ArrowRight");
+  assert.equal(await text("#milestones [aria-current=step]"),"首次拒绝");
   assert.equal(await text("#state"),"OPEN");
   await click('a[href="#journey"]');
   assert.equal(await text("#outcome"),"本地拒绝");
@@ -113,7 +136,9 @@ async function check(browser) {
   assert.equal(await text("#state"),"HALF_OPEN");
   await page.locator("#seek").press("ArrowRight");
   assert.equal(await text("#state"),"CLOSED");
+  assert.equal(await text("#milestones [aria-current=step]"),"恢复放行");
   await seek(0);
+  assert.equal(await page.locator("#milestones [aria-current]").count(),0);
   assert.equal(await text("#rejected"),"0");
   assert.equal(await text("#failed"),"0");
   assert.equal(await text("#outcome"),"成功");

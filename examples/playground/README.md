@@ -152,9 +152,12 @@ remain playable with their original three scenarios and no comparison tab.
 
 The first frame is paused. Choose a scenario and use **播放** to follow the
 recorded timing. Scrub the timeline to restore a call, rolling totals, node
-state, breaker and events. **跳转到关键调用** can land on a short-lived
-half-open probe. Selecting a path step pauses playback and shows its data
-and Go source. Only the total client duration was measured.
+state, breaker and events. In failover, breaker and hash runs, select an event
+below the timeline to pause on its call. The active stage follows playback
+and seeking. Events on the same frame share one button. The hash sequence
+follows a key that moved off B, including a migrated key selected on the ring.
+Selecting a path step pauses playback and shows its data and Go source.
+Only the total client duration was measured.
 The guide includes local startup instructions for changing cluster settings.
 
 The export includes:
