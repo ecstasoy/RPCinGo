@@ -41,19 +41,34 @@ func setNodePorts(base int) {
 	}
 }
 
-func nodeName(instance *registry.ServiceInstance) string {
-	i := instance.Port - basePort
-	if i < 0 || i >= maxNodes || instance.Address != "127.0.0.1" {
+// A zero range uses the standalone or capture ports. Each web session
+// gets its own range without mutating the process-wide standalone defaults.
+type portRange int
+
+func (p portRange) address(name string) string {
+	if p == 0 {
+		return nodes[name]
+	}
+	return fmt.Sprintf("127.0.0.1:%d", int(p)+nodeIndex[name])
+}
+
+func (p portRange) nodeName(instance *registry.ServiceInstance) string {
+	limit := liveNodeLimit
+	if p == 0 {
+		p, limit = portRange(basePort), maxNodes
+	}
+	i := instance.Port - int(p)
+	if i < 0 || i >= limit || instance.Address != "127.0.0.1" {
 		return "?"
 	}
 	return nodeIDs[i]
 }
 
 // Membership comparisons use port order. Never reorder the actual Pick input.
-func nodeNames(instances []*registry.ServiceInstance) membership {
+func (p portRange) nodeNames(instances []*registry.ServiceInstance) membership {
 	names := make(membership, len(instances))
 	for i, inst := range instances {
-		names[i] = nodeName(inst)
+		names[i] = p.nodeName(inst)
 	}
 	slices.SortFunc(names, func(a, b string) int { return nodeIndex[a] - nodeIndex[b] })
 	return names

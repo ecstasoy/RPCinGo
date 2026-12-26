@@ -1,6 +1,6 @@
 # RPCinGo
 
-[Replay a recording](#static-replay) in a browser or [start Live](#run-locally) to control a cluster.
+[Replay a recording](#static-replay), [run a browser experiment](#browser-experiments), or [start a local cluster](#run-locally). For the personal site, use [per-visitor Live sessions](#per-visitor-live-sessions).
 
 Live starts with three independent Go server processes and one discovery client on the
 same host. It needs Go 1.25+ and a reachable etcd v3 server. The RPC and HTTP
@@ -405,10 +405,69 @@ assets, relative API URLs and the same `kunhua-theme` light/dark preference as
 kunhua.sh. A same-origin page served under a directory ending in `/` can share
 that preference. The header links back to the existing RPCinGo project entry.
 
-The running service is local-only. Its controls create and stop real processes
-in one shared session. For a public project page, publish recorded snapshots
-or isolate and limit each visitor's session before enabling live controls.
-The server still checks the loopback Host and same Origin.
+The standalone dashboard on 8090 controls a single local cluster. Keep it
+on loopback. The site uses a separate listener and session manager.
+
+## Per-visitor Live sessions
+
+Build the site from the kunhua.sh checkout, then run the playground from
+the RPCinGo checkout with a test etcd available.
+
+```sh
+(cd /path/to/kunhua.sh && RPCINGO_LIVE=1 ./check web)
+go run ./examples/playground -live-site /path/to/kunhua.sh/web/out
+```
+
+Open [Live](http://127.0.0.1:8199/projects/rpcingo/live/) and start a
+cluster. Opening the page alone only checks for an active session. Use a
+separate browser profile to try a second cluster. Tabs with the same cookie
+share one cluster. Refreshing does not extend its lifetime.
+
+- Each of two slots owns an RPC client, load balancer, breaker, traffic loop,
+  private etcd prefix and 1–5 real Go server processes. The loopback port
+  ranges are 19201–19205 and 19206–19210. Each session starts with three
+  servers and 20 Pings/s. The rate is adjustable from 1 to 20.
+- An HttpOnly, SameSite=Strict cookie scopes access to `/api/rpcingo/live/`.
+  Use GET, POST and DELETE on `session` to inspect, allocate and release.
+  The remaining routes follow the [dashboard API](#http-api-and-sse) under
+  the Live prefix. Writes require a matching Origin and `X-RPCinGo: live`.
+  Each session can have three SSE streams and six control writes per second.
+- A cluster expires after ten minutes, even with an open stream. With no
+  streams and no further control or data requests, cleanup starts after
+  60 seconds. Ending the session waits for the processes to exit before
+  returning the slot. Closing the parent also shuts down the children.
+- In consistent hash mode, `users` selects a pool of 1–10,000 keys sampled
+  with replacement. Zero selects the fixed key. Scaling preserves the pool.
+  Use the browser experiment for up to 100 virtual nodes.
+
+For the HTTPS proxy, `-live-api` serves only the Live API. It listens on
+`RPCINGO_LIVE_SOCKET` (a Unix socket with mode 0660) when set and on
+127.0.0.1:8199 otherwise. It checks Host `kunhua.sh`, requires the HTTPS
+origin on writes, and sets Secure cookies. Have the proxy overwrite
+`X-Real-IP` with the connecting address. Each address may start three
+clusters per minute, with six across the service. There is also a 12/s
+per-session limit on non-streaming data reads.
+
+Build the Linux image context on a trusted machine with a patched Go
+toolchain. Run these commands from the repository root and transfer only
+the generated directory if building the image on another host.
+
+```sh
+./scripts/build-live.sh /tmp/rpcingo-live-build
+podman build --network=none --pull=never -t localhost/rpcingo-live:current /tmp/rpcingo-live-build
+```
+
+The default target is linux/amd64. The scratch image holds the static
+executable and the allowlisted Go files used by the source viewer. The
+kunhua.sh repository has the rootless Podman units and deployment checks
+in `infra/rpcingo`. Live and its dedicated etcd share only an isolated
+loopback network. Caddy connects to the socket. CPU, memory and task
+limits apply to each container. Visitors share the Live container and have
+separate child processes, ports and registration prefixes.
+
+To verify with real processes, stop the 8199 preview's sessions first and run
+`go test -race -tags=integration -count=1 -run '^TestLive' ./examples/playground`.
+This leaves the standalone dashboard ports untouched.
 
 ## Checks
 
@@ -448,3 +507,39 @@ Pushing a `showcase-vX.Y.Z` tag tests the recorded revision, re-exports the
 same requests and publishes a sorted JSON file map with its SHA-256 checksum.
 The site verifies the supplied package digest before importing the embedded
 subset. Publishing does not update the site or require a new Gorder run.
+
+## Browser experiments
+
+Explore runs the Go pickers and circuit breaker in one dedicated Web Worker.
+The candidate list replaces service discovery. A random success or failure
+replaces each admitted network call. Rejections skip the picker. The real
+Go clock drives the sliding window and cooldown. Pausing stops requests,
+so a probe needs a new request after the cooldown. No etcd server, sockets,
+measured latency or RPC backend is involved.
+
+For consistent hashing, choose a fixed affinity key or simulate 1–10,000
+users across 1–100 nodes. The browser supplies a random seed for the pool.
+Go generates unique keys from that seed and samples one user per call with
+replacement. Reusing the seed after a resize retains the same users. The
+number of distinct nodes hit can be smaller than the user count because
+different keys may share a node.
+
+From the repository root with Go 1.25+ and Node 22+, build a new directory
+outside the checkout. The last output line is the manifest SHA-256.
+
+```sh
+go test -race ./examples/playground/... ./pkg/loadbalancer ./pkg/circuitbreaker
+env -i PATH="$PATH" HOME="$HOME" GOOS=js GOARCH=wasm go test \
+  -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./examples/playground/explore
+out="$(mktemp -d)/explore"
+node scripts/build-explore.mjs "$out"
+```
+
+The script pairs the module with the compiler's own `wasm_exec.js`, the Go
+license, the worker and the Go files shown by the source viewer. It does
+not change the recorded showcase. In the kunhua.sh checkout run
+`node web/scripts/import-explore.mjs "$out" "$MANIFEST_SHA256"` using that
+digest, followed by `./check web`. Serve `web/out` from an HTTP origin and
+open `/projects/rpcingo/explore/`. Run `node web/scripts/check-explore.cjs
+http://127.0.0.1:8000` against a preview on port 8000 with Playwright Core
+and Chromium installed.

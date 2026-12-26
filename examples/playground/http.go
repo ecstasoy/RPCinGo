@@ -44,30 +44,41 @@ func (d *demo) handler() http.Handler {
 		http.ServeFileFS(w, r, web, "web/index.html")
 	})
 	mux.Handle("GET /web/", http.FileServerFS(web))
-	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+	d.registerAPI(mux, "/api/", loadSources())
+	return localOnly(listenAddr, mux)
+}
+
+func (d *demo) registerAPI(mux *http.ServeMux, prefix string, sources map[string]snippet) {
+	mux.HandleFunc("GET "+prefix+"state", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(d.snapshot())
 	})
-	mux.HandleFunc("GET /api/events", d.eventsStream)
-	mux.HandleFunc("POST /api/traffic", d.control("running", "start", "pause"))
+	mux.HandleFunc("GET "+prefix+"events", d.eventsStream)
+	mux.HandleFunc("POST "+prefix+"traffic", d.control("running", "start", "pause"))
 	for _, name := range nodeIDs {
-		mux.HandleFunc("POST /api/nodes/"+name, d.control("running", "restart", "kill"))
+		mux.HandleFunc("POST "+prefix+"nodes/"+name, d.control("running", "restart", "kill"))
 	}
-	mux.HandleFunc("POST /api/once", d.control("send", "once", ""))
-	mux.HandleFunc("POST /api/settings", d.experiment)
-	mux.HandleFunc("POST /api/scale", d.experiment)
-	sources := loadSources()
-	mux.HandleFunc("GET /api/sources", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(sources) })
-	mux.HandleFunc("POST /api/fault", d.control("enabled", "inject", "clear"))
+	mux.HandleFunc("POST "+prefix+"once", d.control("send", "once", ""))
+	mux.HandleFunc("POST "+prefix+"settings", d.experiment)
+	mux.HandleFunc("POST "+prefix+"scale", d.experiment)
+	mux.HandleFunc("GET "+prefix+"sources", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(sources) })
+	mux.HandleFunc("POST "+prefix+"fault", d.control("enabled", "inject", "clear"))
+}
+
+func localOnly(address string, mux http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Content-Type", "application/json")
 		}
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+		if address == listenAddr {
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+		} else {
+			w.Header().Set("Content-Security-Policy", "object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		origins := r.Header.Values("Origin")
-		if (r.Host != listenAddr && r.Host != "localhost:8090") || len(origins) > 1 ||
-			(len(origins) == 1 && origins[0] != "http://"+r.Host) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		if (r.Host != address && r.Host != strings.Replace(address, "127.0.0.1", "localhost", 1)) || len(origins) > 1 ||
+			(len(origins) == 1 && origins[0] != "http://"+r.Host) || (r.Header.Get("Sec-Fetch-Site") == "cross-site" && (address == listenAddr || strings.HasPrefix(r.URL.Path, "/api/"))) {
 			apiError(w, http.StatusForbidden, "only local same-origin requests are allowed")
 			return
 		}
@@ -121,8 +132,8 @@ func (d *demo) control(field, on, off string) http.HandlerFunc {
 			return
 		}
 		d.respond(w, func() error {
-			if strings.HasPrefix(r.URL.Path, "/api/nodes/") {
-				return d.process(strings.TrimPrefix(r.URL.Path, "/api/nodes/"), target)
+			if strings.Contains(r.URL.Path, "/nodes/") {
+				return d.process(r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:], target)
 			}
 			return d.apply(action)
 		})
@@ -137,7 +148,7 @@ func (d *demo) experiment(w http.ResponseWriter, r *http.Request) {
 	}
 	var body any = &cfg
 	apply := func() error { return d.configure(cfg) }
-	if r.URL.Path == "/api/scale" {
+	if strings.HasSuffix(r.URL.Path, "/scale") {
 		body = &scale
 		apply = func() error { return d.scale(scale.Count) }
 	}
@@ -158,6 +169,9 @@ func (d *demo) respond(w http.ResponseWriter, apply func() error) {
 		status := http.StatusConflict
 		if errors.Is(err, errInvalid) {
 			status = 400
+		} else if d.c.ports != 0 && !errors.Is(err, errBusy) {
+			log.Printf("live control: %v", err)
+			err = errBusy
 		}
 		apiError(w, status, err.Error())
 		return

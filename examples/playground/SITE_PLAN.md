@@ -1,6 +1,6 @@
 # kunhua.sh 实验室整合任务
 
-本文的 P0–P4 仅表示网站整合的交付顺序。原 [RPCinGo 交互演示计划](PLAN.md) 的 M6 继续指本地一键启动，Gorder 的 Flash Sale Lab 也保留自己的编号。P0.1–P0.6 已完成，见[采集命令与记录格式](README.md#capture-real-experiments)。P1 已实现[静态回放与导出](README.md#static-replay)。P2.1–P2.6 已在 kunhua.sh 本地实现。P2.7 已完成静态预览与本地回滚演练。P2.5 扩展已支持四策略对比，正式包由已推送的干净提交重新采集。P3–P4 尚未在本计划中实施。
+本文的 P0–P4 仅表示网站整合的交付顺序。原 [RPCinGo 交互演示计划](PLAN.md) 的 M6 继续指本地一键启动，Gorder 的 Flash Sale Lab 也保留自己的编号。P0.1–P0.6 已完成，见[采集命令与记录格式](README.md#capture-real-experiments)。P1 已实现[静态回放与导出](README.md#static-replay)。P2.1–P2.6 已在 kunhua.sh 本地实现。P2.7 已完成静态预览与本地回滚演练。P2.5 扩展已支持四策略对比，正式包由已推送的干净提交重新采集。P3 已上线。P4 已在 RPCinGo 和 kunhua.sh 本地实现并通过浏览器验收，见[构建与验证](README.md#browser-experiments)。
 
 **首次发布目标**　访客从中英文 Projects 进入 RPC 实验室，能回放真实请求、观察一次节点故障和一次熔断恢复，能打开与录制版本一致的源代码。关掉本地 Go 服务和 etcd 后，公网演示仍然可用。现有 Live 保留在本地。
 
@@ -68,7 +68,7 @@
 | P3.4 | RPCinGo、gorder · 各自 `.github/workflows/` | 各仓库从固定版本构建、测试和发布带校验和的静态包；任一项目单独更新无需重新录制另一个项目。 |
 | P3.5 | kunhua.sh · `web/scripts/import-lab.mjs`、`.github/workflows/web.yml`、`test/` | 用版本清单锁定两个包，更新时校验并生成可审查的差异。损坏产物阻止发布，保留上一版。定期验证源链接、包大小、移动端和站点回滚。 |
 
-## P4 · 浏览器自定义实验，可独立后置
+## P4 · 浏览器自定义实验
 
 | Task | 仓库与落点 | 工作与完成条件 |
 | --- | --- | --- |
@@ -77,8 +77,16 @@
 | P4.3 | RPCinGo · `playground/web/`、熔断器测试 | 加入请求速率、失败比例和熔断参数。验证打开、半开、关闭及重置。展示真实算法和模拟网络、注册发现的边界，禁止将模拟时延标为实测性能。 |
 | P4.4 | RPCinGo · 导出脚本，kunhua.sh · `web/components/labs/`、`test/` | 仅进入 Explore 时加载 WASM 和匹配版本的运行时。失败可回到 Replay，两标签页参数互不影响，离开后无持续计算。 |
 
+**实现与验证**　浏览器入口为 `/projects/rpcingo/explore/`，英文版增加 `/en` 前缀。Go 引擎在 `examples/playground/explore/`，主站用 `RpcExplore.tsx` 控制独立 Worker。RPC 网络适配层依赖 Jaeger 的 Unix 套接字，已与熔断核心分开编译。用 Go 1.26.5 构建时，模块为 3,744,658 字节，gzip 后约 1.06 MB。1、3、100 节点的轮询、加权和哈希各验证 300 次，2,700 次选址与原生 Go 逐次一致。随机策略以 6,000 次采样检查合法节点和分布。一致性哈希支持单个固定 Key 和 1–10,000 名模拟用户，默认从 100 名用户中随机抽取。用户数与节点数分别设置，调整节点数时保留原有 Key。
+
+## Live · 每位访客独立控制限时集群
+
+- RPCinGo 提供独立会话、真实 Go 节点、etcd 注册前缀和流量状态。每组 1–5 个进程，最多并发两组。每次最长 10 分钟，断开且无操作 60 秒后回收。见[启动和验收步骤](README.md#per-visitor-live-sessions)。
+- kunhua.sh 在构建时启用 `RPCINGO_LIVE=1`，让首页和项目页优先进入中英文 Live。回放与 1–100 节点浏览器实验各自保留入口。服务未启用时默认构建保持静态体验。
+- 本机预览与公网发布分开。公网通过独立账号运行 Live 与专用 etcd 容器，限制 CPU、内存、任务数及入口请求频率。Caddy 通过 Unix 套接字只代理同源 `/api/rpcingo/live/`。现有 8090 共享集群和注册中心不对外开放。
+
 ## 建议开始顺序
 
 1. 先做 RPCinGo 的 P0.1、P0.2、P0.4 基线部分和 P1.1，打通一次真实成功请求到静态页面的完整路径。
 2. 用这份样例验证 P2.1–P2.3 的网站入口与主题，再完成故障场景、源码绑定、双语与首发验收。
-3. RPC 首发后推进 P3 和 P4。真实公网沙箱另行评估，当前五阶段不开放共享集群、进程控制或 etcd。
+3. RPC 首发后推进 P3 和 P4。随后通过 Live 验证独立集群、断线回收和资源上限。

@@ -18,12 +18,15 @@ import (
 	"RPCinGo/pkg/server"
 )
 
-func startNode(ctx context.Context, name string, run int64) (*exec.Cmd, error) {
+func startNode(ctx context.Context, name string, run int64, ports portRange) (*exec.Cmd, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, exe, "-node", name, "-run", strconv.FormatInt(run, 10))
+	if ports != 0 {
+		cmd.Args = append(cmd.Args, "-node-base", strconv.Itoa(int(ports)))
+	}
 	if *capturePath != "" {
 		cmd.Args = append(cmd.Args, "-capture", *capturePath)
 	}
@@ -53,11 +56,11 @@ func (c *cluster) start(name string) error {
 		c.children = make(map[string]*child)
 	}
 
-	cmd, err := startNode(c.ctx, name, c.run)
+	cmd, err := startNode(c.ctx, name, c.run, c.ports)
 	if err != nil {
-		return fmt.Errorf("start node %s (%s): %w", name, nodes[name], err)
+		return fmt.Errorf("start node %s (%s): %w", name, c.ports.address(name), err)
 	}
-	log.Printf("node %s (%s) pid=%d", name, nodes[name], cmd.Process.Pid)
+	log.Printf("node %s (%s) pid=%d", name, c.ports.address(name), cmd.Process.Pid)
 	done := make(chan struct{})
 	c.children[name] = &child{cmd, done}
 	c.wg.Go(func() {
@@ -70,7 +73,7 @@ func (c *cluster) start(name string) error {
 			log.Printf("node %s exited (pid=%d): %v", name, cmd.Process.Pid, err)
 			return
 		}
-		c.cancel(fmt.Errorf("node %s (%s) exited unexpectedly: %v", name, nodes[name], err))
+		c.cancel(fmt.Errorf("node %s (%s) exited unexpectedly: %v", name, c.ports.address(name), err))
 	})
 	return nil
 }

@@ -37,7 +37,7 @@ func TestSettings(t *testing.T) {
 	}
 	for _, node := range "AAABBC" {
 		instance, err := d.c.picker.Pick(t.Context(), list)
-		if err != nil || nodeName(instance) != string(node) {
+		if err != nil || portRange(0).nodeName(instance) != string(node) {
 			t.Fatalf("expected %c, got %v, %v", node, instance, err)
 		}
 	}
@@ -79,7 +79,7 @@ func TestLargeMembership(t *testing.T) {
 	instances := []*registry.ServiceInstance{registry.NewServiceInstance(service, "127.0.0.1", 18180), registry.NewServiceInstance(service, "127.0.0.1", 18081)}
 	for _, want := range []string{"CV", "CV", "CV", "A"} {
 		got, err := d.c.picker.Pick(t.Context(), instances)
-		if err != nil || nodeName(got) != want {
+		if err != nil || portRange(0).nodeName(got) != want {
 			t.Fatalf("expected %s, got %v, %v", want, got, err)
 		}
 	}

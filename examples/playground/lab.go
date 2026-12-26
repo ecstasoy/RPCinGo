@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,19 +24,20 @@ type settings struct {
 	Rate      int    `json:"rate"`
 	Message   string `json:"message"`
 	Key       string `json:"key"`
-	Weights   string `json:"weights"` // One digit per endpoint A–E.
+	Weights   string `json:"weights"` // One digit per endpoint.
 	Scenario  string `json:"scenario"`
-	Target    string `json:"target"` // Empty targets all nodes.
+	Target    string `json:"target"`          // Empty targets all nodes.
+	Users     int    `json:"users,omitempty"` // Zero uses the fixed affinity key.
 }
 
-var defaultSettings = settings{"round-robin", 20, "Hello RPCinGo", "user-42", "32" + strings.Repeat("1", maxNodes-2), "error", ""}
+var defaultSettings = settings{"round-robin", 20, "Hello RPCinGo", "user-42", "32" + strings.Repeat("1", maxNodes-2), "error", "", 0}
 
 func (d *demo) configure(o settings) error {
 	// Older clients send five digits. Missing tail weights default to one.
 	if len(o.Weights) >= len(d.members) && len(o.Weights) < maxNodes {
 		o.Weights += strings.Repeat("1", maxNodes-len(o.Weights))
 	}
-	if o.Rate < 1 || o.Rate > 20 || utf8.RuneCountInString(o.Message) > 120 || utf8.RuneCountInString(o.Key) > 48 || len(o.Weights) != len(nodeIDs) || strings.Trim(o.Weights, "123456789") != "" ||
+	if o.Users < 0 || o.Users > 10000 || o.Rate < 1 || o.Rate > 20 || utf8.RuneCountInString(o.Message) > 120 || utf8.RuneCountInString(o.Key) > 48 || len(o.Weights) != len(nodeIDs) || strings.Trim(o.Weights, "123456789") != "" ||
 		(o.Scenario != "error" && o.Scenario != "slow" && o.Scenario != "timeout") ||
 		(o.Target != "" && !slices.Contains(d.members, o.Target)) {
 		return errInvalid
@@ -48,7 +51,7 @@ func (d *demo) configure(o settings) error {
 	case "weighted-round-robin":
 		lb = loadbalancer.NewWeightedRoundRobin()
 	case "consistent-hash":
-		if strings.TrimSpace(o.Key) == "" {
+		if o.Users == 0 && strings.TrimSpace(o.Key) == "" {
 			return errInvalid
 		}
 		lb = loadbalancer.NewConsistentHash()
@@ -78,10 +81,10 @@ func (d *demo) configure(o settings) error {
 func (p *recordingBalancer) PickWithOptions(ctx context.Context, instances []*registry.ServiceInstance, opts *loadbalancer.PickOptions) (*registry.ServiceInstance, error) {
 	p.picks++
 	p.pickedAt = time.Now()
-	p.candidates = nodeNames(instances)
+	p.candidates = p.ports.nodeNames(instances)
 	p.order = make(membership, len(instances))
 	for i, inst := range instances {
-		p.order[i] = nodeName(inst)
+		p.order[i] = p.ports.nodeName(inst)
 	}
 	if p.Name() == "weighted-round-robin" {
 		weighted := make([]*registry.ServiceInstance, len(instances))
@@ -102,11 +105,11 @@ func (p *recordingBalancer) PickWithOptions(ctx context.Context, instances []*re
 		inst, err = p.LoadBalancer.Pick(ctx, instances)
 	}
 	if err == nil {
-		p.selected = nodeName(inst)
+		p.selected = p.ports.nodeName(inst)
 		if ch, ok := p.LoadBalancer.(*loadbalancer.ConsistentHash); ok && *capturePath != "" && p.ring == nil {
 			labels := make(map[string]string)
 			for _, item := range instances {
-				labels[item.ID] = nodeName(item)
+				labels[item.ID] = p.ports.nodeName(item)
 			}
 			for position, id := range ch.RingSnapshot() {
 				p.ring = append(p.ring, ringPoint{position, labels[id]})
@@ -169,6 +172,10 @@ func (c *cluster) ping(o settings, fault bool) sample {
 	t := &callTrace{Request: &args}
 	ctx := context.WithValue(c.ctx, traceKey{}, t)
 	if o.Algorithm == "consistent-hash" {
+		if o.Users > 0 {
+			// The same set of callers survives node restarts and resizes.
+			o.Key = "u" + strconv.FormatInt(c.run, 36) + "-" + strconv.Itoa(1+rand.IntN(o.Users))
+		}
 		ctx = client.WithHashKey(ctx, o.Key)
 		t.Key = o.Key
 	}
@@ -180,7 +187,7 @@ func (c *cluster) ping(o settings, fault bool) sample {
 	if c.picker.picks > picks {
 		t.Candidates = c.picker.order
 		t.Node = c.picker.selected
-		t.Endpoint = nodes[t.Node]
+		t.Endpoint = c.ports.address(t.Node)
 	}
 	s := sample{selected: t.Node, err: err, trace: t}
 	if err != nil {

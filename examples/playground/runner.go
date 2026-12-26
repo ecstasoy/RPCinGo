@@ -18,6 +18,7 @@ import (
 // The single traffic loop owns the picker. Pick runs synchronously inside Call,
 // before dialing, so failed connections still have a recorded destination.
 type recordingBalancer struct {
+	ports portRange
 	loadbalancer.LoadBalancer
 	selected, weights string
 	ring              []ringPoint
@@ -60,7 +61,7 @@ func (d *demo) pollRegistry() {
 			return
 		}
 		observed := time.Now()
-		names := nodeNames(instances)
+		names := c.ports.nodeNames(instances)
 		if err != nil {
 			names = nil
 		}

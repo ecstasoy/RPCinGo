@@ -197,7 +197,7 @@ func (d *demo) process(name string, running bool) error {
 // stop only children started by this request.
 func (d *demo) startNodes(names membership) error {
 	for _, name := range names {
-		l, err := net.Listen("tcp", nodes[name])
+		l, err := net.Listen("tcp", d.c.ports.address(name))
 		if err != nil {
 			return err
 		}
@@ -241,7 +241,7 @@ func (d *demo) stopNodes(names membership) {
 }
 
 func (d *demo) scale(count int) error {
-	if count < 1 || count > maxNodes {
+	if count < 1 || count > maxNodes || (d.c.ports != 0 && count > liveNodeLimit) {
 		return errInvalid
 	}
 	n := len(d.members)
@@ -366,6 +366,19 @@ func (d *demo) view(now time.Time) snapshot {
 			node.Registered = &registered
 		}
 		v.Nodes = append(v.Nodes, node)
+	}
+	if d.c.ports != 0 {
+		for i := range v.Traces {
+			trace := &v.Traces[i]
+			trace.Endpoint = ""
+			if trace.Error != "" {
+				if trace.Rejected {
+					trace.Error = "circuit open"
+				} else {
+					trace.Error = "RPC failed"
+				}
+			}
+		}
 	}
 	picks := 0
 	for _, r := range d.recent {

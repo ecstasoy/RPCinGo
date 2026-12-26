@@ -26,6 +26,9 @@ var capturePath = flag.String("capture", "", "record isolated RPC experiments to
 
 func main() {
 	log.SetFlags(log.Ltime | log.Lmicroseconds)
+	site := flag.String("live-site", "", "serve a local kunhua.sh static export with private Live clusters")
+	liveAPI := flag.Bool("live-api", false, "serve the loopback Live API for the kunhua.sh HTTPS proxy")
+	nodePort := flag.Int("node-base", 0, "internal sandbox node port range")
 	check := flag.Bool("check", false, "exit after verifying 60 round-robin calls")
 	node := flag.String("node", "", "internal child process ID")
 	run := flag.Int64("run", time.Now().UnixNano(), "registry namespace shared by the child processes")
@@ -33,6 +36,23 @@ func main() {
 	out := flag.String("out", "", "new directory for the static site")
 	release := flag.Bool("release", false, "require a clean, published recording revision")
 	flag.Parse()
+	if *nodePort != 0 {
+		if *node == "" || *nodePort < 1024 || *nodePort > 65535-maxNodes {
+			log.Fatal("invalid node port range")
+		}
+		setNodePorts(*nodePort)
+	}
+	if *site != "" || *liveAPI {
+		if (*site != "" && *liveAPI) || *node != "" || *check || *capturePath != "" || *input != "" || *out != "" || *release {
+			log.Fatal("use -live-site or -live-api by itself")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := serveLive(ctx, *site); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *input != "" || *out != "" || *release {
 		if *input == "" || *out == "" || *capturePath != "" || *check || *node != "" {
 			log.Fatal("use -export recording.json -out new-directory [-release]")
@@ -87,6 +107,7 @@ func registryConfig(run int64) *etcd.Config {
 }
 
 type cluster struct {
+	ports     portRange
 	ctx       context.Context
 	cancel    context.CancelCauseFunc
 	wg        sync.WaitGroup
@@ -99,6 +120,10 @@ type cluster struct {
 }
 
 func runCluster(ctx context.Context, run int64, drive func(*cluster) error) error {
+	return runClusterOn(ctx, run, 0, drive)
+}
+
+func runClusterOn(ctx context.Context, run int64, ports portRange, drive func(*cluster) error) error {
 	cfg := registryConfig(run)
 	discovery, err := etcd.NewEtcdDiscovery(cfg)
 	if err != nil {
@@ -109,8 +134,8 @@ func runCluster(ctx context.Context, run int64, drive func(*cluster) error) erro
 
 	group, cancel := context.WithCancelCause(ctx)
 	c := &cluster{
-		ctx: group, cancel: cancel, run: run, discovery: discovery,
-		picker: &recordingBalancer{LoadBalancer: loadbalancer.NewRoundRobin()},
+		ctx: group, cancel: cancel, run: run, discovery: discovery, ports: ports,
+		picker: &recordingBalancer{ports: ports, LoadBalancer: loadbalancer.NewRoundRobin()},
 	}
 	defer func() {
 		cancel(nil)
@@ -125,7 +150,7 @@ func runCluster(ctx context.Context, run int64, drive func(*cluster) error) erro
 		}
 	}
 
-	if err := waitForNodes(group, discovery); err != nil {
+	if err := ports.waitForNodes(group, discovery); err != nil {
 		return err
 	}
 	c.client, err = client.NewDiscoveryClient(
@@ -150,7 +175,7 @@ func runCluster(ctx context.Context, run int64, drive func(*cluster) error) erro
 	return nil
 }
 
-func waitForNodes(ctx context.Context, discovery *etcd.EtcdDiscovery) error {
+func (p portRange) waitForNodes(ctx context.Context, discovery *etcd.EtcdDiscovery) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -163,7 +188,7 @@ func waitForNodes(ctx context.Context, discovery *etcd.EtcdDiscovery) error {
 			}
 			return fmt.Errorf("discover %s at %v: %w", service, initialNodes, err)
 		}
-		found := nodeNames(instances)
+		found := p.nodeNames(instances)
 		if slices.Equal(found, initialNodes) {
 			return nil
 		}
