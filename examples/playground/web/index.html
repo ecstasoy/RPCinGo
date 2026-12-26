@@ -58,9 +58,9 @@
     <div class="tools"><button id="help"><svg><use href="#book"/></svg><span class="live-only">使用指南</span><span class="replay-only">指南与本地运行</span></button><a href="https://github.com/ecstasoy/RPCinGo">GitHub ↗</a></div>
   </div>
   <div id="warning" role="alert" hidden></div>
-  <div id="replay-sizes" role="group" aria-label="集群规模" hidden><span>集群规模</span></div>
   <section id="player" class="replay-only" aria-label="实验回放">
     <div class="record-head">
+      <div id="replay-sizes" role="group" aria-label="集群规模" hidden><span>集群规模</span></div>
       <div id="experiments" role="group" aria-label="选择录制场景">
         <select id="strategy" aria-label="负载均衡策略" disabled>
           <option value="" disabled hidden>负载均衡</option>
@@ -72,16 +72,11 @@
         <button data-run="failover" disabled>节点宕机与恢复</button>
         <button data-run="breaker" disabled>熔断与恢复</button>
       </div>
-      <span id="parameters"></span>
     </div>
     <fieldset id="transport" disabled>
       <button id="run-play" class="primary"><svg><use href="#play"/></svg><span>播放</span></button>
-      <button id="back-call" aria-label="上一次调用" title="上一次调用">←</button>
-      <button id="next-call" aria-label="下一次调用" title="下一次调用">→</button>
       <input type="range" id="seek" min="0" value="0" aria-label="实验时间轴">
       <output id="elapsed" for="seek"></output>
-      <select id="speed" aria-label="播放速度"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
-      <button id="rewind" title="从头播放" aria-label="从头播放"><svg><use href="#undo"/></svg></button>
     </fieldset>
     <div class="record-note"><span id="chapter">正在读取实验记录…</span><select id="jump" aria-label="跳转到关键调用" hidden></select></div>
   </section>
@@ -141,9 +136,9 @@
     <section class="panel journey">
       <div class="bar runbar">
         <div class="summary"><span id="attempt">等待请求</span><span id="outcome"></span><span id="duration"></span></div>
-        <div class="playback">
-          <button class="live-only" id="once" hidden disabled>单发一次</button>
-          <select class="live-only" id="history" aria-label="选择历史请求"><option value="">跟随最新请求</option></select>
+        <div class="playback live-only">
+          <button id="once" hidden disabled>单发一次</button>
+          <select id="history" aria-label="选择历史请求"><option value="">跟随最新请求</option></select>
           <button id="replay" disabled><svg><use href="#play"/></svg><span>逐步回放</span></button>
         </div>
       </div>
@@ -152,7 +147,7 @@
     </section>
     <div class="inspect">
       <section class="panel detail">
-        <div class="bar"><h2 id="detail-heading">调用详情</h2><div class="arrows"><button id="prev" disabled aria-label="上一步">←</button><button id="next" disabled aria-label="下一步">→</button></div></div>
+        <div class="bar"><h2 id="detail-heading">调用详情</h2><div class="arrows live-only"><button id="prev" disabled aria-label="上一步">←</button><button id="next" disabled aria-label="下一步">→</button></div></div>
         <div class="detail-body"><p id="description"></p><dl id="evidence"></dl>
           <details open><summary>请求参数</summary><pre id="request"></pre></details>
           <details open><summary>返回结果</summary><pre id="response"></pre></details>
@@ -251,9 +246,9 @@
 <dialog id="guide" aria-labelledby="guide-title">
   <div class="bar"><h2 id="guide-title">使用指南</h2><button id="dismiss" aria-label="关闭指南"><svg><use href="#close"/></svg></button></div>
   <div class="guide replay-only">
-    <h3>浏览实测记录</h3><p>选择场景，播放或拖动时间轴。左右箭头逐次切换调用，也可以直接跳到关键请求。监控数据按最近 3 秒滚动统计，回退时同步还原。</p>
+    <h3>浏览实测记录</h3><p>选择场景后，点击播放、拖动时间轴或跳转到关键调用。监控数据按最近 3 秒滚动统计，回退时同步还原。</p>
     <h3>策略对比</h3><p>选择集群规模，按调用序号对比四种策略下相同数量的成功调用。哈希实验还在 B 摘除后重放同一组键，等待摘除时的探测请求不计入分布。</p>
-    <h3>拆解一条调用</h3><p>点击链路步骤或「逐步回放」会暂停实验。调用总耗时、候选顺序、选中节点与结果来自实测，步骤顺序结合源码解释，动画时长不代表分段耗时。监控中的连线表示流量方向。</p>
+    <h3>拆解一条调用</h3><p>点击链路步骤可暂停播放，查看该步骤的数据和 Go 源码。调用总耗时、候选顺序、选中节点与结果来自实测。监控中的连线表示流量方向。</p>
     <h3>在本机运行</h3><p>安装 Go 1.25 以上版本并启动本地 etcd，在 RPCinGo 仓库根目录执行下面的命令，再打开终端打印的地址，即可调整集群和注入故障。</p>
     <pre>go run ./examples/playground</pre><a href="https://github.com/ecstasoy/RPCinGo" target="_blank" rel="noopener">获取 RPCinGo ↗</a>
   </div>

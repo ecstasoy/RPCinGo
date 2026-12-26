@@ -150,12 +150,11 @@ ring, select a key to compare its three original picks with its destination
 after B leaves. Both inspections link to the actual calls. Version 1 recordings
 remain playable with their original three scenarios and no comparison tab.
 
-The first frame is paused. Choose a scenario and use **播放** or the speed
-selector to follow recorded completion timestamps. The arrow buttons step
-between calls. Scrubbing restores the call, rolling totals, node state, breaker
-and events at that frame. **跳转到关键调用** can land on a short-lived
-half-open probe. Selecting a path step or **逐步回放** pauses the scenario and
-explains a single completed request. Only the total client duration was measured.
+The first frame is paused. Choose a scenario and use **播放** to follow the
+recorded timing. Scrub the timeline to restore a call, rolling totals, node
+state, breaker and events. **跳转到关键调用** can land on a short-lived
+half-open probe. Selecting a path step pauses playback and shows its data
+and Go source. Only the total client duration was measured.
 The guide includes local startup instructions for changing cluster settings.
 
 The export includes:
@@ -530,6 +529,9 @@ commit adding the file. Run the release export from the original checkout.
 
 Pushing a `showcase-vX.Y.Z` tag tests the recorded revision, re-exports the
 same requests and publishes a sorted JSON file map with its SHA-256 checksum.
+The release uses the tagged player UI. Recorded samples and Go excerpts come
+from the verified recording revision. A UI update must preserve every scenario
+digest, so links to individual calls remain stable.
 The site verifies the supplied package digest before importing the embedded
 subset. Publishing does not update the site or require a new Gorder run.
 

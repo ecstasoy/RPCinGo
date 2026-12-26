@@ -77,20 +77,17 @@ const player = (() => {
     index = i;
     const frames = scenario.frames, f = frames[i], call = f.call;
     const end = frames.at(-1).atUs;
-    stopReplay();
     locked = null;
     current = view(scenario,i);
     render(current);
     seek.value = i;
     seek.setAttribute("aria-valuetext",en ? "Call "+call.number+", "+seconds(f.atUs)+" seconds" : "调用 "+call.number+"，"+seconds(f.atUs)+" 秒");
-    $("back-call").disabled = !i;
-    $("next-call").disabled = i===frames.length-1;
     $("elapsed").textContent = seconds(f.atUs)+" / "+seconds(end)+" s";
     $("chapter").textContent = "#"+call.number+" / "+frames.length+" · "+
       (tx(errors[call.outcome]) || (en?"Node "+call.node+" replied":"节点 "+call.node+" 响应成功"))+" · "+duration(call);
     $("jump").value = "";
     if (!animation) syncLocation();
-    $("run-play").querySelector("span").textContent = tx(animation?"暂停":i===frames.length-1?"重播":"播放");
+    $("run-play").querySelector("span").textContent = tx(animation?"暂停":"播放");
     $("run-play").querySelector("use").setAttribute("href",animation?"#pause":"#play");
   }
 
@@ -111,9 +108,8 @@ const player = (() => {
     pause();
     const frames = scenario.frames;
     const start = performance.now();
-    const speed = Number($("speed").value);
     function tick(now) {
-      const until = frames[from].atUs + (now-start)*1000*speed;
+      const until = frames[from].atUs + (now-start)*1000;
       let i = index;
       while (frames[i+1]?.atUs <= until) i++;
       if (i === frames.length-1) animation = 0;
@@ -171,7 +167,6 @@ const player = (() => {
   async function select(name, initial=0) {
     const id = ++request;
     pause();
-    stopReplay();
     locked = null;
     current = null;
     samples = [];
@@ -179,7 +174,6 @@ const player = (() => {
     $("transport").disabled = true;
     $("jump").hidden = $("raw-data").hidden = $("warning").hidden = true;
     body.classList.add("no-record");
-    $("parameters").textContent = "";
     $("chapter").textContent = tx("正在读取实验记录…");
     strategy.value=buttons.some(b=>b.dataset.run===name)?"":name;
     strategy.classList.toggle("chosen",!!strategy.value);
@@ -190,7 +184,6 @@ const player = (() => {
       if (id!==request) return;
       scenario = x;
       seek.max = x.frames.length-1;
-      $("parameters").textContent = x.frames[0].nodes.length+tx(" 个节点 · ")+(strategy.value?"":tx(algorithms[x.algorithm])+tx(" · 目标 "))+x.rate+" req/s";
       $("raw-data").href = asset(path);
       chapters(x);
       paint(Math.min(initial,x.frames.length-1));
@@ -222,10 +215,6 @@ const player = (() => {
         b.onclick = ()=>select(b.dataset.run);
       }
       $("run-play").onclick = ()=>animation?pause():play(index===scenario.frames.length-1?0:index);
-      $("rewind").onclick = ()=>play(0);
-      $("back-call").onclick = ()=>go(index-1);
-      $("next-call").onclick = ()=>go(index+1);
-      $("speed").onchange = ()=>{if(animation)play(index)};
       $("jump").onchange = e=>{if(e.target.value!=="")go(Number(e.target.value))};
       seek.oninput = ()=>go(Number(seek.value));
       document.addEventListener("visibilitychange",()=>{if(document.hidden)pause()},listenerOptions);

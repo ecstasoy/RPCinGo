@@ -236,7 +236,6 @@ function showTrace(){
   $("attempt").textContent=tx("调用 #")+t.number;
   label($("outcome"),status(t),t.error?"bad":"good");
   $("duration").textContent=stamp(t.at)+" · "+duration(t);
-  $("replay").disabled=last===0;
   cards.forEach((b,j)=>{
     b.querySelector("small").textContent=tx(j>last?"未观测到":values[j]||"—");
     b.classList.toggle("selected",i===j);
@@ -246,8 +245,11 @@ function showTrace(){
     b.setAttribute("aria-pressed",j===i);
     b.disabled=j>last;
   });
-  $("prev").disabled=i===0;
-  $("next").disabled=i===last;
+  if(!isReplay){
+    $("replay").disabled=last===0;
+    $("prev").disabled=i===0;
+    $("next").disabled=i===last;
+  }
   $("trace-mode").textContent=tx(timer?"慢放中":isReplay?"实测记录":locked?"已锁定":!live?"数据过期":current?.running?"实时采样":"已暂停");
   $("follow").hidden=isReplay||!locked;
   $("trace-mode").dataset.tone=!isReplay && (locked||!live)?"wait":"";
@@ -290,9 +292,10 @@ function updateHistory(){
   list.value=locked?String(locked.number):"";
 }
 function stopReplay(){
+  if(!timer)return;
   clearInterval(timer);
   timer=null;
-  $("replay").querySelector("span").textContent=tx("逐步回放");
+  $("replay").querySelector("span").textContent="逐步回放";
 }
 function choose(t){
   stopReplay();
@@ -307,29 +310,29 @@ function selectStep(i){
 }
 $("follow").onclick=()=>choose(null);
 if(!isReplay){
-$("history").onpointerdown=updateHistory;
-$("history").onfocus=updateHistory;
-$("history").onchange=e=>{
-  const id=Number(e.target.value);
-  choose(id?historySnapshot.find(t=>t.number===id)||samples.find(t=>t.number===id)||locked:null);
-};
-}
-$("prev").onclick=()=>selectStep(Math.min(step,lastStep(locked||samples[0]))-1);
-$("next").onclick=()=>selectStep(step+1);
-$("replay").onclick=()=>{
-  if(timer){stopReplay();showTrace();return}
-  selectStep(0);
-  if(!lastStep(locked))return;
-  $("replay").querySelector("span").textContent=tx("停止回放");
-  timer=setInterval(()=>{
-    if(++step>=lastStep(locked))stopReplay();
+  $("history").onpointerdown=updateHistory;
+  $("history").onfocus=updateHistory;
+  $("history").onchange=e=>{
+    const id=Number(e.target.value);
+    choose(id?historySnapshot.find(t=>t.number===id)||samples.find(t=>t.number===id)||locked:null);
+  };
+  $("prev").onclick=()=>selectStep(Math.min(step,lastStep(locked||samples[0]))-1);
+  $("next").onclick=()=>selectStep(step+1);
+  $("replay").onclick=()=>{
+    if(timer){stopReplay();showTrace();return}
+    selectStep(0);
+    if(!lastStep(locked))return;
+    $("replay").querySelector("span").textContent="停止回放";
+    timer=setInterval(()=>{
+      if(++step>=lastStep(locked))stopReplay();
+      showTrace();
+    },1350);
     showTrace();
-  },1350);
-  showTrace();
-};
+  };
+}
 
 function showPage(){
-  if(timer)stopReplay();
+  stopReplay();
   const tabs=[...root.querySelectorAll("#pages a")];
   const active=tabs.find(a=>!a.hidden && a.hash===location.hash)||tabs[0];
   for(const a of tabs){
@@ -368,7 +371,7 @@ let historySnapshot=[];
 window.addEventListener("hashchange",showPage,listenerOptions);
 showPage();
 if(isReplay) {
-  env.signal?.addEventListener("abort",()=>{stopReplay();comparison.pause();player.destroy()},{once:true});
+  env.signal?.addEventListener("abort",()=>{comparison.pause();player.destroy()},{once:true});
   env.ready=player.init();
 }
 else {

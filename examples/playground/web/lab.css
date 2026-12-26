@@ -322,15 +322,12 @@ footer {padding:24px 0 44px;font:12px/1.65 var(--mono)}
 #experiments {gap:4px;background:var(--wash);padding:4px;border-radius:6px}
 #experiments button {border:1px solid transparent;background:transparent;height:32px;padding:0 13px;font-size:13px;color:var(--soft)}
 #experiments button[aria-pressed=true] {background:var(--paper);border-color:var(--edge);color:var(--accent)}
-#parameters,#elapsed {font:12px var(--mono);color:var(--muted)}
 #transport {gap:8px;padding:0;margin:17px 0 10px;min-width:0;border:0}
-#transport button,#speed {height:34px;min-width:34px;padding:0 9px;font-size:14px}
-#transport #run-play {min-width:78px;gap:7px}
+#run-play {height:34px;min-width:78px;gap:7px;padding:0 9px;font-size:14px}
 #seek {flex:1;min-width:30px;cursor:pointer;margin:0 8px;accent-color:var(--accent)}
-#elapsed {min-width:110px;text-align:center;white-space:nowrap}
-#speed,#jump {appearance:auto;padding:0 6px;font-size:13px}
+#elapsed {font:12px var(--mono);color:var(--muted);white-space:nowrap}
 .record-note {color:var(--soft);font-size:13px;min-height:28px}
-#jump {height:28px;max-width:100%;color:var(--accent);border-color:var(--edge)}
+#jump {appearance:auto;padding:0 6px;font-size:13px;height:28px;max-width:100%;color:var(--accent);border-color:var(--edge)}
 #player + .lab-toolbar {margin-top:0}
 .download {text-align:right;padding:14px 0;font:12px var(--mono)}
 [data-mode=replay] #warning {margin-bottom:14px}
@@ -343,15 +340,12 @@ footer {padding:24px 0 44px;font:12px/1.65 var(--mono)}
   #experiments {width:100%;gap:2px}
   #experiments button {flex:1;height:auto;min-height:34px;padding:0 3px;font-size:12px;white-space:normal}
   .record-head {gap:9px}
-  #transport {flex-wrap:wrap;margin-top:10px;gap:6px}
-  #seek {order:-2;flex:1 0 100%;width:100%;margin:4px 0 7px}
-  #transport button,#speed {padding:0 5px;min-width:29px}
-  #transport #run-play {min-width:62px;gap:4px}
-  #elapsed {flex:1;min-width:auto;font-size:11px}
+  #transport {margin-top:12px;gap:8px}
+  #seek {margin:0}
+  #run-play {min-width:62px;gap:4px;padding:0 5px}
+  #elapsed {font-size:11px}
   .record-note {gap:6px}
-  #parameters {font-size:11px}
 }
-@media(max-width:380px) {#elapsed {order:2;flex-basis:100%} #transport {justify-content:space-between}}
 .no-record #journey,.no-record #monitor,.no-record #transport {display:none}
 
 /* Mounted pages inherit the site's font registry and use the site's column. */
@@ -400,7 +394,7 @@ footer {padding:24px 0 44px;font:12px/1.65 var(--mono)}
 /* The strategy dropdown selects a real run, including on the request and monitor tabs. */
 #strategy {appearance:auto;height:32px;min-width:0;max-width:180px;font-size:13px;padding:0 5px;background:transparent;border-color:transparent;color:var(--soft)}
 #strategy.chosen {color:var(--accent);background:var(--paper);border-color:var(--edge)}
-.comparing #player,.comparing .download {display:none!important}
+.comparing #experiments,.comparing #transport,.comparing .record-note,.comparing .download {display:none!important}
 #compare {--node-a:var(--accent);--node-b:var(--green);--node-c:var(--amber);container-type:inline-size}
 #compare [data-node=A] {--node:var(--node-a)}
 #compare [data-node=B] {--node:var(--node-b)}
@@ -465,8 +459,8 @@ footer {padding:24px 0 44px;font:12px/1.65 var(--mono)}
 }
 
 /* Recorded clusters have fixed, independently captured sizes. */
-.reading #replay-sizes {display:none}
-#replay-sizes {display:flex;align-items:center;gap:5px;margin:0 0 14px;color:var(--soft);font-size:13px}
+#replay-sizes {display:flex;align-items:center;gap:5px;color:var(--soft);font-size:13px}
+.comparing #replay-sizes {margin-bottom:14px}
 #replay-sizes span {margin-right:6px}
 #replay-sizes button {height:31px;min-width:40px;padding:0 8px;font:13px var(--mono);border:1px solid var(--edge);background:var(--paper)}
 #replay-sizes [aria-pressed=true] {color:var(--accent);border-color:var(--wire);background:var(--tint)}

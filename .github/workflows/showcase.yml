@@ -35,13 +35,15 @@ jobs:
           cd "$RUNNER_TEMP/recorded"
           go test -race ./examples/playground ./pkg/loadbalancer
           scripts/export-playground.sh --release "$recording" "$RUNNER_TEMP/replay"
+      - name: Build the player from the release tag
+        run: scripts/export-playground.sh examples/playground/recordings/showcase.json "$RUNNER_TEMP/player"
       - name: Verify and publish package
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           asset="$GITHUB_REF_NAME.json"
-          node scripts/package-replay.mjs "$RUNNER_TEMP/replay" "$asset"
+          node scripts/package-replay.mjs "$RUNNER_TEMP/replay" "$asset" "$RUNNER_TEMP/player"
           sha256sum "$asset" > "$asset.sha256"
           sha256sum --check "$asset.sha256"
           revision=$(jq -r .revision "$RUNNER_TEMP/replay/manifest.json")

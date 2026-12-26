@@ -38,12 +38,14 @@ async function check(browser) {
   assert.equal(await text("#attempt"), "调用 #1");
   assert.doesNotMatch(await page.locator("body").innerText(), /本地预览|录制时有未提交改动|流量按最近 3 秒统计/);
   assert.equal(await page.locator("#configure").isVisible(), false);
+  assert.equal(await page.locator("#back-call,#next-call,#rewind,#speed,#parameters").count(),0);
+  assert.equal(await page.locator("#replay:visible,.arrows:visible").count(),0);
   assert.equal(requests.some(x=>/(random|weighted|hash|failover|breaker)\.json/.test(x)), false);
   await page.locator("#source div").first().waitFor();
   assert.match(await page.locator("#github").getAttribute("href"), /blob\/[a-f0-9]{40}\/pkg\/loadbalancer\/roundrobin.go#L\d+$/);
-  await click("#next-call");
+  await seek(1);
   assert.equal(await text("#attempt"),"调用 #2");
-  await click("#back-call");
+  await seek(0);
   assert.equal(await text("#attempt"),"调用 #1");
   await click("#run-play");
   await page.waitForFunction(()=>Number(document.getElementById("seek").value)>3);
@@ -51,7 +53,10 @@ async function check(browser) {
   const paused = await text("#attempt");
   await page.waitForTimeout(180);
   assert.equal(await text("#attempt"),paused);
-  await click("#rewind");
+  await seek(89);
+  assert.equal(await text("#run-play span"),"播放");
+  await click("#run-play");
+  await page.waitForFunction(()=>Number(document.getElementById("seek").value)<89);
   await click("#stages button:nth-child(2)");
   assert.equal(await text("#run-play span"),"播放");
   assert.match(await text("#filepath"),/client.go/);
@@ -106,7 +111,7 @@ async function check(browser) {
   assert.match(await text("#request"),/未创建/);
   await jump("半开探测");
   assert.equal(await text("#state"),"HALF_OPEN");
-  await click("#next-call");
+  await page.locator("#seek").press("ArrowRight");
   assert.equal(await text("#state"),"CLOSED");
   await seek(0);
   assert.equal(await text("#rejected"),"0");
@@ -156,7 +161,7 @@ async function check(browser) {
   await page.reload();
   await page.locator("#run-play:enabled").waitFor();
   await page.locator("#filepath").filter({hasText:"源码加载失败"}).waitFor();
-  await click("#next-call");
+  await seek(1);
   assert.equal(await text("#attempt"),"调用 #2");
   assert.deepEqual(errors,[]);
   console.log("Replay verified under "+base.pathname+" without Live, API or external requests.");
