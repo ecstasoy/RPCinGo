@@ -51,12 +51,29 @@ func TestLiveIndependentClusters(t *testing.T) {
 		t.Fatal("timed out waiting for cluster")
 		return snapshot{}
 	}
-	a, b := create(), create()
-	if a.Value == b.Value || !a.HttpOnly || a.SameSite != http.SameSiteStrictMode {
-		t.Fatal("invalid session cookies")
+	var guests [liveSlots]*http.Cookie
+	seen := map[string]bool{}
+	for i := range guests {
+		c := create()
+		if seen[c.Value] || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+			t.Fatal("invalid session cookies")
+		}
+		seen[c.Value] = true
+		guests[i] = c
 	}
+	a, b := guests[0], guests[1]
 	send(nil, "POST", "session", "", 429)
 	full := func(v snapshot) bool { return v.CanInject && len(v.Traces) > 0 }
+	for _, guest := range guests[2:] {
+		waitFor(guest, full)
+		send(guest, "POST", "scale", `{"count":5}`, 202)
+	}
+	for _, guest := range guests[2:] {
+		v := waitFor(guest, full)
+		if len(v.Nodes) != liveNodeLimit || !v.Nodes[liveNodeLimit-1].Candidate {
+			t.Fatal("cluster could not use its full port range")
+		}
+	}
 	x, y := waitFor(a, full), waitFor(b, full)
 	if x.Session == y.Session || x.Traces[0].Endpoint != "" || y.Traces[0].Endpoint != "" {
 		t.Fatal("session overlap or leaked loopback address")
@@ -86,6 +103,11 @@ func TestLiveIndependentClusters(t *testing.T) {
 	send(a, "GET", "state", "", 401)
 	if v := state(b); v.Session != y.Session || !v.CanInject {
 		t.Fatal("second cluster disturbed during cleanup")
+	}
+	for _, guest := range guests[2:] {
+		if v := state(guest); v.Down != "" || len(v.Nodes) != liveNodeLimit {
+			t.Fatal("another guest lost a node")
+		}
 	}
 	// No EventSource is attached. Reap B and only return its slot once
 	// all children have exited. A fresh visitor must get a fresh cluster.

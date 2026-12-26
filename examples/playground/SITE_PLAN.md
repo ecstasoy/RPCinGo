@@ -81,7 +81,7 @@
 
 ## Live · 每位访客独立控制限时集群
 
-- RPCinGo 提供独立会话、真实 Go 节点、etcd 注册前缀和流量状态。每组 1–5 个进程，最多并发两组。每次最长 10 分钟，断开且无操作 60 秒后回收。见[启动和验收步骤](README.md#per-visitor-live-sessions)。
+- RPCinGo 提供独立会话、真实 Go 节点、etcd 注册前缀和流量状态。每组 1–5 个进程，最多并发 6 组。每次最长 10 分钟，断开且无操作 60 秒后回收。见[启动和验收步骤](README.md#per-visitor-live-sessions)。
 - kunhua.sh 在构建时启用 `RPCINGO_LIVE=1`，让首页和项目页优先进入中英文 Live。回放与 1–100 节点浏览器实验各自保留入口。服务未启用时默认构建保持静态体验。
 - 本机预览与公网发布分开。公网通过独立账号运行 Live 与专用 etcd 容器，限制 CPU、内存、任务数及入口请求频率。Caddy 通过 Unix 套接字只代理同源 `/api/rpcingo/live/`。现有 8090 共享集群和注册中心不对外开放。
 

@@ -21,7 +21,7 @@ const (
 	livePath      = "/api/rpcingo/live/"
 	liveCookie    = "rpcingo_live"
 	liveNodeLimit = 5
-	liveSlots     = 2
+	liveSlots     = 6
 	liveTTL       = 10 * time.Minute
 	liveIdle      = 60 * time.Second
 )

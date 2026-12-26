@@ -423,9 +423,9 @@ cluster. Opening the page alone only checks for an active session. Use a
 separate browser profile to try a second cluster. Tabs with the same cookie
 share one cluster. Refreshing does not extend its lifetime.
 
-- Each of two slots owns an RPC client, load balancer, breaker, traffic loop,
-  private etcd prefix and 1–5 real Go server processes. The loopback port
-  ranges are 19201–19205 and 19206–19210. Each session starts with three
+- Each of six slots owns an RPC client, load balancer, breaker, traffic loop,
+  private etcd prefix and 1–5 real Go server processes. Each slot has five consecutive
+  ports within 19201–19230. Each session starts with three
   servers and 20 Pings/s. The rate is adjustable from 1 to 20.
 - An HttpOnly, SameSite=Strict cookie scopes access to `/api/rpcingo/live/`.
   Use GET, POST and DELETE on `session` to inspect, allocate and release.
