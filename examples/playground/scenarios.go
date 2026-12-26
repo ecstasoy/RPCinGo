@@ -20,6 +20,8 @@ var policies = map[string]string{
 	"random": "random", "weighted": "weighted-round-robin", "hash": "consistent-hash",
 }
 
+const captureTimeout = 70 * time.Second
+
 var replaySizes = []int{3, 10, 30, 100}
 
 // All four policies use the same prefix. Cover complete round-robin and
@@ -59,7 +61,7 @@ func recordScenario(parent context.Context, name string, size int) (experiment, 
 	if name != "failover" && name != "breaker" {
 		x.Rate = 30 // More than the SSE trace history can retain between pushes.
 	}
-	ctx, cancel := context.WithTimeout(parent, 70*time.Second)
+	ctx, cancel := context.WithTimeout(parent, captureTimeout)
 	defer cancel()
 	run := time.Now().UnixNano()
 	err := runWithNodes(ctx, run, 0, members, func(c *cluster) error {

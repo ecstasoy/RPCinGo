@@ -64,7 +64,9 @@ go run ./examples/playground -capture /tmp/rpc-showcase.json -all-sizes
 | 100 | 600 | 200 | repeat 3, 2, 1 thirty-three times, then 2 |
 
 Each of the 24 experiments has a fresh cluster, client and breaker. Each attempt
-has a 70-second deadline. Startup verification calls are excluded. The hash
+has a 70-second deadline. Capture servers keep idle connections open for
+that interval to allow for sparse key traffic and breaker cooldown. The
+client still times out each call after 500 ms. Startup verification calls are excluded. The hash
 experiment retries with fresh instances if no key lands on B. Within each
 size the policies use equal prefixes and the failure scenarios run separately.
 The file is published only after all requested scenarios and deregistration checks

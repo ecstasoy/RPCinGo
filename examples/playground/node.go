@@ -121,7 +121,14 @@ func serveNode(ctx context.Context, name string, cfg *etcd.Config) error {
 		return err
 	}
 	defer reg.Close()
-	srv := server.NewServer(server.WithAddress(addr), server.WithRegistry(service, "v1", reg))
+	opts := []server.Option{server.WithAddress(addr), server.WithRegistry(service, "v1", reg)}
+	if *capturePath != "" {
+		// A 100-node rotation at 20/s plus a 5s cooldown reaches the default
+		// 10s idle read deadline. Hash traffic can leave sockets idle longer.
+		// Keep them open throughout the take without extending the RPC timeout.
+		opts = append(opts, server.WithTimeout(captureTimeout, 10*time.Second))
+	}
+	srv := server.NewServer(opts...)
 	if err := srv.RegisterMethod(service, "Ping", func(_ context.Context, req *protocol.Request) (any, error) {
 		return handlePing(name, req)
 	}); err != nil {
