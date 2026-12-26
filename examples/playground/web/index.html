@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="live">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RPCinGo</title>
+  <script src="web/theme.js"></script>
+  <link rel="icon" href="web/logo.svg">
+  <link rel="stylesheet" href="web/style.css">
+  <script defer src="web/app.js"></script>
+  <link rel="stylesheet" href="web/lab.css">
+  <script defer src="web/replay.js"></script>
+  <script defer src="web/compare.js"></script>
+  <script defer src="web/lab.js"></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="book" viewBox="0 0 24 24"><path d="M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3.5"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l14-8Z"/></symbol>
+  <symbol id="power" viewBox="0 0 24 24"><path d="M12 2v10M6.3 5.5a9 9 0 1 0 11.4 0"/></symbol>
+  <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 2 3.5 14H11l-1 8 10.5-12H13Z"/></symbol>
+  <symbol id="undo" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></symbol>
+  <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+  <symbol id="ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="fail" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></symbol>
+  <symbol id="ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.7 5.7 18.3 18.3"/></symbol>
+  <symbol id="tree" viewBox="0 0 24 24"><rect x="8.5" y="2" width="7" height="6" rx="1.4"/><path d="M12 8v4M5 16v-4h14v4"/><rect x="2" y="16" width="6" height="6" rx="1.4"/><rect x="16" y="16" width="6" height="6" rx="1.4"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6c0 5-3.5 8.5-8 11-4.5-2.5-8-6-8-11V5Z"/><path d="m8.5 11.5 2.5 2.6 4.6-5"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><path d="M3 5v5h5M3 10a9.2 9.2 0 1 1 2 8M12 7v5l3.5 2"/></symbol>
+  <symbol id="chip" viewBox="0 0 24 24"><rect x="2" y="3.5" width="20" height="15" rx="2.5"/><path d="m6 8 3 3-3 3m6 0h4M9 21h6"/></symbol>
+  <symbol id="db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8" ry="3.5"/><path d="M4 5.5v13a8 3.5 0 0 0 16 0v-13M4 12a8 3.5 0 0 0 16 0"/></symbol>
+  <symbol id="server" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7.5" rx="2"/><rect x="2" y="13.5" width="20" height="7.5" rx="2"/><path d="M6 6.8h.3M6 17.2h.3M15 6.8h3m-3 10.4h3"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.3"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+  <symbol id="exchange" viewBox="0 0 24 24"><path d="M3 7h17l-4-4M21 17H4l4 4"/></symbol>
+</svg>
+<header class="wrap mast">
+  <a class="wordmark" href="https://kunhua.sh/">kunhua.sh</a>
+  <nav aria-label="kunhua.sh">
+    <a href="https://kunhua.sh/posts/">Writing</a>
+    <a href="https://kunhua.sh/projects/#rpcingo" aria-current="location">Projects</a>
+    <a href="https://kunhua.sh/about/">About</a>
+    <button class="theme-toggle" aria-label="切换主题"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.6"/><path fill="currentColor" stroke="none" d="M8 1.4a6.6 6.6 0 0 0 0 13.2Z"/></svg></button>
+  </nav>
+</header>
+<main class="wrap">
+  <div class="intro">
+    <div class="eyebrow"><span id="connection" role="status">连接中</span> · <time id="time">--:--:--</time></div>
+    <h1>RPCinGo</h1>
+    <p id="subtitle">跟随一次 Ping，从客户端选址到服务端响应，逐步查看数据和 Go 源码。</p>
+  </div>
+  <div class="projectBar">
+    <nav id="pages" aria-label="RPCinGo"><a href="#journey">请求链路</a><a class="replay-only" href="#compare" hidden>策略对比</a><a href="#monitor">集群监控</a><a href="#library">源码导览</a></nav>
+    <div class="tools"><button id="help"><svg><use href="#book"/></svg><span class="live-only">使用指南</span><span class="replay-only">指南与本地运行</span></button><a href="https://github.com/ecstasoy/RPCinGo">GitHub ↗</a></div>
+  </div>
+  <div id="warning" role="alert" hidden></div>
+  <section id="player" class="replay-only" aria-label="实验回放">
+    <div class="record-head">
+      <div id="experiments" role="group" aria-label="选择录制场景">
+        <select id="strategy" aria-label="负载均衡策略" disabled>
+          <option value="" disabled hidden>负载均衡</option>
+          <option value="baseline">轮询</option>
+          <option value="random">随机</option>
+          <option value="weighted">加权轮询</option>
+          <option value="hash">一致性哈希</option>
+        </select>
+        <button data-run="failover" disabled>节点宕机与恢复</button>
+        <button data-run="breaker" disabled>熔断与恢复</button>
+      </div>
+      <span id="parameters"></span>
+    </div>
+    <fieldset id="transport" disabled>
+      <button id="run-play" class="primary"><svg><use href="#play"/></svg><span>播放</span></button>
+      <button id="back-call" aria-label="上一次调用" title="上一次调用">←</button>
+      <button id="next-call" aria-label="下一次调用" title="下一次调用">→</button>
+      <input type="range" id="seek" min="0" value="0" aria-label="实验时间轴">
+      <output id="elapsed" for="seek"></output>
+      <select id="speed" aria-label="播放速度"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+      <button id="rewind" title="从头播放" aria-label="从头播放"><svg><use href="#undo"/></svg></button>
+    </fieldset>
+    <div class="record-note"><span id="chapter">正在读取实验记录…</span><select id="jump" aria-label="跳转到关键调用" hidden></select></div>
+  </section>
+  <div class="lab-toolbar live-only">
+    <div class="lab-group">
+      <button id="configure" disabled><svg><use href="#tune"/></svg>实验配置</button>
+      <span id="policy"></span><span id="target-rate"></span>
+    </div>
+    <form id="scale-form">
+      <label for="size">节点数（1–100）</label>
+      <div class="stepper">
+        <button type="button" id="less" aria-label="减少节点" disabled>−</button>
+        <input id="size" type="number" min="1" max="100" required value="3" title="输入 1 至 100，按回车应用">
+        <button type="button" id="more" aria-label="增加节点" disabled>+</button>
+      </div>
+      <button id="resize" disabled>应用</button>
+    </form>
+  </div>
+  <div class="experiments live-only">
+    <div class="lab-group"><label class="crash">宕机目标 <select id="victim" aria-label="宕机目标"></select></label><span id="scenario"></span></div>
+    <div class="controls">
+      <button id="traffic" disabled><svg><use href="#pause"/></svg><span>暂停流量</span></button>
+      <button id="node" disabled><svg><use href="#power"/></svg><span>停止节点 B</span></button>
+      <button id="fault" class="primary" disabled><svg><use href="#bolt"/></svg><span>注入故障</span></button>
+    </div>
+  </div>
+  <p id="hint" role="status"></p>
+  <section id="compare" class="replay-only" hidden>
+    <p id="compare-status" role="status">正在读取实验记录…</p>
+    <div id="compare-data" hidden>
+      <div class="compare-heading"><h2>请求分配</h2><span>3 个节点 · 每种策略各 90 次调用 · 30 req/s</span></div>
+      <div class="compare-transport">
+        <button class="primary" id="compare-play">重播</button>
+        <input id="compare-seek" type="range" aria-label="对比前 N 次调用" min="1" max="90" value="90">
+        <output id="compare-count" for="compare-seek"></output>
+      </div>
+      <div class="compare-head"><span>负载均衡</span><span>最近 12 次选址</span><span>累计分配</span></div>
+      <div id="compare-rows"></div>
+      <p class="compare-hint">拖动滑块比较不同样本量。点击策略名称，查看这次请求的链路与 Go 源码。</p>
+      <div class="compare-heading"><h2>一致性哈希环</h2><span id="moved"></span></div>
+      <div class="ring-layout">
+        <figure>
+          <svg id="ring" viewBox="0 0 260 260" role="img" aria-label="节点 B 摘除前后的哈希环"></svg>
+          <figcaption>外环 · 摘除前　内环 · 摘除后</figcaption>
+        </figure>
+        <div class="key-detail">
+          <p id="ring-caption"></p>
+          <div id="key-grid" role="group" aria-label="选择哈希键"></div>
+          <p class="key-legend">高亮的键在 B 摘除后迁移。点击编号查看选址。</p>
+          <div id="key-result" aria-live="polite"></div>
+          <div class="key-actions"><button id="key-before">查看摘除前请求</button><button id="key-after">查看摘除后请求</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <div id="journey">
+    <section class="panel journey">
+      <div class="bar runbar">
+        <div class="summary"><span id="attempt">等待请求</span><span id="outcome"></span><span id="duration"></span></div>
+        <div class="playback">
+          <button class="live-only" id="once" hidden disabled>单发一次</button>
+          <select class="live-only" id="history" aria-label="选择历史请求"><option value="">跟随最新请求</option></select>
+          <button id="replay" disabled><svg><use href="#play"/></svg><span>逐步回放</span></button>
+        </div>
+      </div>
+      <div id="stages" aria-label="请求执行路径"></div>
+      <div class="route-foot"><div><span id="trace-mode">实时采样</span><button hidden id="follow">返回实时</button><span id="path-summary"></span></div><small>点击步骤查看数据与源码</small></div>
+    </section>
+    <div class="inspect">
+      <section class="panel detail">
+        <div class="bar"><h2 id="detail-heading">调用详情</h2><div class="arrows"><button id="prev" disabled aria-label="上一步">←</button><button id="next" disabled aria-label="下一步">→</button></div></div>
+        <div class="detail-body"><p id="description"></p><dl id="evidence"></dl>
+          <details open><summary>请求参数</summary><pre id="request"></pre></details>
+          <details open><summary>返回结果</summary><pre id="response"></pre></details>
+        </div>
+      </section>
+      <div id="snippet-slot"></div>
+    </div>
+  </div>
+  <div id="library" hidden>
+    <div class="panel" id="catalog"></div>
+    <div><p id="source-note"></p><div id="library-slot"></div></div>
+  </div>
+  <div id="monitor" hidden>
+  <section class="metrics panel" aria-label="最近三秒的流量统计">
+    <div><i><svg><use href="#pulse"/></svg></i><div>请求速率<strong id="rate">—</strong></div></div>
+    <div><i><svg><use href="#ok"/></svg></i><div>成功请求<strong id="success">—</strong></div></div>
+    <div><i><svg><use href="#fail"/></svg></i><div>失败请求<strong id="failed">—</strong></div></div>
+    <div><i><svg><use href="#ban"/></svg></i><div>熔断拒绝<strong id="rejected">—</strong></div></div>
+  </section>
+  <div class="panels">
+    <section class="panel topology">
+      <div class="bar"><h2><svg><use href="#tree"/></svg>服务拓扑</h2><span id="flow">准备中</span></div>
+      <div class="canvas">
+        <div class="source">
+          <div class="client"><i><svg><use href="#chip"/></svg></i><div><b>RPC Client</b><small>Round Robin</small></div></div>
+          <div class="registry"><svg><use href="#db"/></svg>etcd</div>
+        </div>
+        <div id="wires" aria-hidden="true"><svg preserveAspectRatio="none" viewBox="0 0 600 80">
+        </svg></div>
+        <div id="nodes"></div>
+        <div id="matrix" hidden>
+          <div class="matrix-summary"><span id="membership"></span><span>最近 3 秒</span></div>
+          <div id="cells" role="group" aria-label="选择节点查看详情"></div>
+          <div class="legend"><span>有选址</span><span>无选址</span><span>同步中</span><span>异常</span></div>
+          <div id="node-info"></div>
+        </div>
+      </div>
+      <div class="note"><svg><use href="#info"/></svg><span id="explain" role="status">正在连接本地集群…</span></div>
+    </section>
+    <section class="panel breaker">
+      <div class="bar"><h2><svg><use href="#shield"/></svg>熔断器</h2><span id="state">—</span></div>
+      <div class="gauge">
+        <svg id="dial" viewBox="0 0 248 142" aria-hidden="true"></svg>
+        <div><strong id="percent">—</strong><span id="rate-label">失败率</span></div>
+        <small>0%</small><small>100%</small>
+      </div>
+      <p id="breaker-text">等待熔断器状态</p>
+      <dl>
+        <div><dt>熔断阈值</dt><dd id="threshold">—</dd></div>
+        <div><dt>统计窗口</dt><dd id="interval">—</dd></div>
+        <div><dt>冷却时间</dt><dd id="cooldown">—</dd></div>
+      </dl>
+    </section>
+  </div>
+  <section class="panel timeline">
+    <div class="bar"><h2><svg><use href="#clock"/></svg>事件时间线</h2>
+      <label><select id="filter" aria-label="筛选事件"><option value="">全部事件</option><option value="control">控制操作</option><option value="process">节点进程</option><option value="registry">服务注册</option><option value="candidates">客户端选址</option><option value="breaker">熔断状态</option></select><svg><use href="#down"/></svg></label>
+    </div>
+    <ol id="events" tabindex="0" aria-label="事件记录，最新在前"></ol>
+  </section>
+  </div>
+  <div class="replay-only download"><a id="raw-data" target="_blank" rel="noopener" hidden>场景 JSON ↗</a></div>
+  <footer class="live-only">实时快照每 500 毫秒更新，流量按最近 3 秒统计。<a id="live-json" target="_blank" rel="noopener">查看 JSON ↗</a></footer>
+</main>
+<template id="card">
+  <article>
+    <div class="node-head"><svg><use href="#server"/></svg><b></b><span></span></div>
+    <div class="share"><strong>—</strong><small>流量占比</small></div>
+    <div class="track"><div></div></div>
+    <div class="counts"></div>
+    <div class="statuses"></div>
+  </article>
+</template>
+<section class="panel snippet" id="snippet">
+  <div class="bar"><h2><svg><use href="#code"/></svg>源码对照</h2><select id="source-choice" aria-label="查看相关源码"></select></div>
+  <div class="filepath"><span id="filepath"></span><a id="github" target="_blank" rel="noopener">GitHub ↗</a></div>
+  <pre id="source" tabindex="0" aria-label="Go 源码"></pre>
+</section>
+<dialog class="live-only" id="settings" aria-labelledby="settings-title">
+  <form id="params">
+    <div class="bar"><h2 id="settings-title">实验配置</h2><button type="button" id="cancel" aria-label="关闭配置"><svg><use href="#close"/></svg></button></div>
+    <div class="fields">
+      <label>负载均衡<select name="algorithm"><option value="round-robin">轮询</option><option value="random">随机</option><option value="weighted-round-robin">加权轮询</option><option value="consistent-hash">一致性哈希</option></select></label>
+      <label>目标速率（1–20 次/秒）<input type="number" min="1" max="20" required name="rate"></label>
+      <label id="key-field" class="wide">哈希键<input name="key" maxlength="48"></label>
+      <fieldset class="wide" id="weights"><legend>节点权重（1–9）</legend></fieldset>
+      <label class="wide">Ping 消息（最多 120 个字符）<input name="message" maxlength="120" placeholder="输入要回显的文本"></label>
+      <label>故障类型<select name="scenario"><option value="error">服务报错</option><option value="slow">延迟 150 ms</option><option value="timeout">超时 650 ms</option></select></label>
+      <label>注入范围<select name="target"></select></label>
+      <p id="config-tip" class="wide"></p>
+      <p id="config-error" class="wide" role="alert"></p>
+    </div>
+    <div class="form-actions"><button type="button" id="defaults">恢复默认值</button><button class="primary" id="apply">应用配置</button></div>
+  </form>
+</dialog>
+<dialog id="guide" aria-labelledby="guide-title">
+  <div class="bar"><h2 id="guide-title">使用指南</h2><button id="dismiss" aria-label="关闭指南"><svg><use href="#close"/></svg></button></div>
+  <div class="guide replay-only">
+    <h3>浏览实测记录</h3><p>选择场景，播放或拖动时间轴。左右箭头逐次切换调用，也可以直接跳到关键请求。监控数据按最近 3 秒滚动统计，回退时同步还原。</p>
+    <h3>策略对比</h3><p>每种策略分别录制 90 次成功调用，按调用序号同步对比。哈希实验还在 B 摘除后重放同一组键，等待摘除时的探测请求不计入分布。</p>
+    <h3>拆解一条调用</h3><p>点击链路步骤或「逐步回放」会暂停实验。调用总耗时、候选顺序、选中节点与结果来自实测，步骤顺序结合源码解释，动画时长不代表分段耗时。监控中的连线表示流量方向。</p>
+    <h3>在本机运行</h3><p>安装 Go 1.25 以上版本并启动本地 etcd，在 RPCinGo 仓库根目录执行下面的命令，再打开终端打印的地址，即可调整集群和注入故障。</p>
+    <pre>go run ./examples/playground</pre><a href="https://github.com/ecstasoy/RPCinGo" target="_blank" rel="noopener">获取 RPCinGo ↗</a>
+  </div>
+  <div class="guide live-only">
+    <h3>跟踪一条真实的 Ping</h3><p>点击任意步骤锁定请求，查看参数、响应和对应 Go 函数。「逐步回放」按源码顺序慢放已完成的调用，只有总耗时为实测值。通过下拉框切回实时采样。暂停流量后可以单发一次。</p>
+    <h3>对比选址策略</h3><p>在「实验配置」选择加权轮询，设定 A、B、C 权重为 3、2、1。在「集群监控」观察流量分布。尝试一致性哈希，比较固定键和更换键后的选址。输入 1–100 后点「应用」，也可以用 − / + 微调。每个节点都是独立 Go 进程。超过 5 个节点时，在集群监控中点击矩阵查看详情。灰色表示最近 3 秒没有被选中。</p>
+    <h3>区分故障</h3><p>选择宕机目标并停止节点，等待注册和候选列表都移除它后重启。服务故障则在实验配置中选择类型与范围，点击「注入故障」才会生效。超时场景下，服务端等待 650 ms，超过客户端的 500 ms 时限。</p>
+    <h3>触发熔断</h3><p>建议用每秒 20 次、全部节点报错。2 秒内至少 10 次调用且失败率达到 50% 时触发熔断。清除故障后，等待 5 秒冷却和两次探测成功。在监控时间线回看短暂的半开状态。</p>
+    <p>所有页面和终端共享同一集群。请勿输入敏感数据。若无法恢复，请在终端按 Ctrl+C 停止后重新启动。</p>
+  </div>
+</dialog>
+</body></html>

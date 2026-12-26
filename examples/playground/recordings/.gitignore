@@ -1,0 +1,3 @@
+# Local runs can include uncommitted code. Keep release fixtures separate.
+local*.json
+.rpc-capture-*

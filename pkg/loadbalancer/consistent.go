@@ -62,7 +62,7 @@ func (ch *ConsistentHash) PickWithOptions(ctx context.Context, instances []*regi
 	ch.mu.RLock()
 	defer ch.mu.RUnlock()
 
-	hash := ch.hashKey(key)
+	hash := HashPosition(key)
 	idx := sort.Search(len(ch.hashRing), func(i int) bool {
 		return ch.hashRing[i] >= hash
 	})
@@ -111,7 +111,7 @@ func (ch *ConsistentHash) rebuild(instances []*registry.ServiceInstance) {
 	for _, inst := range instances {
 		for i := 0; i < ch.virtualNodes; i++ {
 			key := fmt.Sprintf("%s-%d", inst.ID, i)
-			hash := ch.hashKey(key)
+			hash := HashPosition(key)
 			ch.hashRing = append(ch.hashRing, hash)
 			ch.nodes[hash] = inst
 		}
@@ -122,7 +122,20 @@ func (ch *ConsistentHash) rebuild(instances []*registry.ServiceInstance) {
 	})
 }
 
-func (ch *ConsistentHash) hashKey(key string) uint32 {
+// RingSnapshot returns the current virtual positions and their instance IDs.
+// The returned copy is safe to inspect while discovery updates the balancer.
+func (ch *ConsistentHash) RingSnapshot() map[uint32]string {
+	ch.mu.RLock()
+	defer ch.mu.RUnlock()
+	out := make(map[uint32]string, len(ch.nodes))
+	for position, instance := range ch.nodes {
+		out[position] = instance.ID
+	}
+	return out
+}
+
+// HashPosition returns the ring position used for both affinity keys and virtual nodes.
+func HashPosition(key string) uint32 {
 	hash := md5.Sum([]byte(key))
 	return uint32(hash[0])<<24 | uint32(hash[1])<<16 | uint32(hash[2])<<8 | uint32(hash[3])
 }

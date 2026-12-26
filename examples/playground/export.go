@@ -1,0 +1,330 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"time"
+
+	"RPCinGo/pkg/loadbalancer"
+)
+
+type scenarioIndex struct {
+	Name  string `json:"name"`
+	Calls int    `json:"calls"`
+}
+
+type siteManifest struct {
+	Version        int               `json:"version"`
+	Revision       string            `json:"revision"`
+	RecordedAt     time.Time         `json:"recordedAt"`
+	Modified       bool              `json:"modified"`
+	RevisionSource string            `json:"revisionSource"`
+	Release        bool              `json:"release"`
+	Scenarios      []scenarioIndex   `json:"scenarios"`
+	SHA256         map[string]string `json:"sha256"`
+}
+
+var commitID = regexp.MustCompile("^[0-9a-f]{40}$")
+
+func validateRecording(r recording) error {
+	names := scenarioNames
+	if r.Version == 1 {
+		names = names[:3]
+	}
+	if (r.Version != 1 && r.Version != 2) || !commitID.MatchString(r.Revision) || r.RecordedAt.IsZero() ||
+		r.Method != service+".Ping" || r.WindowSeconds != 3 || len(r.Scenarios) != len(names) {
+		return fmt.Errorf("expected a complete Playground recording")
+	}
+	for i, name := range names {
+		x := r.Scenarios[i]
+		if x.Name != name || x.Algorithm != policies[name] || x.Rate < 1 || len(x.Frames) == 0 {
+			return fmt.Errorf("invalid scenario %s", name)
+		}
+		if r.Version == 2 {
+			if err := validatePolicy(x); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+		}
+		var last, eventAt int64
+		var hadFailure, rejected, probed bool
+		for j, f := range x.Frames {
+			c := f.Call
+			if name != "hash" && (c.Key != "" || c.Position != 0) {
+				return fmt.Errorf("unexpected affinity data")
+			}
+			if c.Number != uint64(j+1) || c.StartUS < last || c.Micros < 0 || c.StartUS+c.Micros > f.AtUS ||
+				f.Breaker.State != c.After || len(f.Nodes) != len(initialNodes) {
+				return fmt.Errorf("invalid %s frame %d", name, j+1)
+			}
+			for _, e := range f.Events {
+				if e.AtUS < eventAt || e.AtUS > f.AtUS {
+					return fmt.Errorf("invalid %s event time", name)
+				}
+				if !validRecordedEvent(e.Kind, e.Message) {
+					return fmt.Errorf("invalid %s event", name)
+				}
+				eventAt = e.AtUS
+			}
+			for k, node := range f.Nodes {
+				if node.Name != initialNodes[k] {
+					return fmt.Errorf("invalid node label")
+				}
+			}
+			if f.Down != "" && f.Down != "B" || f.PickAtUS > f.AtUS || f.RegistryAtUS > f.AtUS ||
+				(c.After != "OPEN" && c.After != "HALF_OPEN" && c.After != "CLOSED") {
+				return fmt.Errorf("invalid %s state", name)
+			}
+			if j > 0 && c.Before != x.Frames[j-1].Call.After {
+				return fmt.Errorf("inconsistent breaker history")
+			}
+			last = f.AtUS
+			switch c.Outcome {
+			case "rejected":
+				rejected = true
+				if name != "breaker" || c.After != "OPEN" || c.Request != nil || c.Reply != nil || c.Node != "" || c.RequestID != 0 || c.ResponseID != 0 || len(c.Candidates) > 0 {
+					return fmt.Errorf("rejected call with wire data")
+				}
+			case "success", "injected-error", "rpc-error":
+				for _, node := range c.Candidates {
+					if !slices.Contains(initialNodes, node) {
+						return fmt.Errorf("invalid candidate label")
+					}
+				}
+				if c.Outcome == "rpc-error" && (name != "failover" || f.Down != "B" || c.Node != "B") ||
+					c.Outcome == "injected-error" && (name != "breaker" || !f.Fault) {
+					return fmt.Errorf("unexpected failure in %s", name)
+				}
+				hadFailure = hadFailure || c.Outcome != "success"
+				probed = probed || (c.After == "HALF_OPEN" && c.Outcome == "success")
+				if c.Request == nil || *c.Request != (pingRequest{Message: demoMessage, Fail: f.Fault}) || !slices.Contains(c.Candidates, c.Node) ||
+					(c.Outcome == "success") != (c.Reply != nil) ||
+					(c.Reply != nil && (c.Reply.Echo != demoMessage || c.Reply.Node != c.Node || c.RequestID == 0 || c.RequestID != c.ResponseID)) {
+					return fmt.Errorf("invalid %s request %d", name, c.Number)
+				}
+			default:
+				return fmt.Errorf("unknown request outcome")
+			}
+		}
+		end := x.Frames[len(x.Frames)-1]
+		if end.Fault || name != "hash" && end.Down != "" || end.Call.After != "CLOSED" || end.Call.Outcome != "success" ||
+			name == "baseline" && len(x.Frames) != 90 ||
+			name == "failover" && (!hadFailure || end.Call.Node != "B") ||
+			name == "breaker" && (!hadFailure || !rejected || !probed) {
+			return fmt.Errorf("incomplete %s recording", name)
+		}
+	}
+	return nil
+}
+
+// Validate comparisons against the observations, including the real ring.
+// Random picks have no quota. A sample need not be exactly uniform.
+func validatePolicy(x experiment) error {
+	if x.Name != "hash" && len(x.Ring) != 0 || x.Name != "weighted" && x.Weights != "" {
+		return fmt.Errorf("unexpected policy metadata")
+	}
+	if x.Name == "failover" || x.Name == "breaker" {
+		return nil
+	}
+	if x.Rate != 30 || len(x.Frames) < comparisonCalls || x.Name != "hash" && len(x.Frames) != comparisonCalls {
+		return fmt.Errorf("incomplete comparison")
+	}
+	var counts [3]int
+	for _, f := range x.Frames[:comparisonCalls] {
+		c := f.Call
+		if f.Down != "" || f.Fault || c.Outcome != "success" || !slices.Contains(initialNodes, c.Node) || len(c.Candidates) != 3 {
+			return fmt.Errorf("invalid three-node sample")
+		}
+		counts[nodeIndex[c.Node]]++
+	}
+	switch x.Name {
+	case "baseline":
+		if counts != [3]int{30, 30, 30} {
+			return fmt.Errorf("uneven rotation")
+		}
+	case "weighted":
+		if x.Weights != "321" || counts != [3]int{45, 30, 15} {
+			return fmt.Errorf("invalid 3:2:1 rotation")
+		}
+	case "hash":
+		if len(x.Ring) == 0 || len(x.Frames) <= comparisonCalls+keyCount || counts[1] == 0 {
+			return fmt.Errorf("missing remapping evidence")
+		}
+		for i, p := range x.Ring {
+			if !slices.Contains(initialNodes, p.Node) || i > 0 && p.Position <= x.Ring[i-1].Position {
+				return fmt.Errorf("invalid ring")
+			}
+		}
+		for i, f := range x.Frames {
+			c := f.Call
+			if !isDemoKey(c.Key) || c.Position != loadbalancer.HashPosition(c.Key) || c.Outcome != "success" {
+				return fmt.Errorf("invalid affinity probe")
+			}
+			if i < comparisonCalls && c.Key != demoKey(i) {
+				return fmt.Errorf("unexpected key order")
+			}
+			if i >= len(x.Frames)-keyCount && (c.Key != demoKey(i-len(x.Frames)+keyCount) || f.Down != "B" || len(c.Candidates) != 2 || !slices.Contains(c.Candidates, "A") || !slices.Contains(c.Candidates, "C")) {
+				return fmt.Errorf("invalid remapping")
+			}
+			// Walk clockwise to the next surviving virtual node, including wraparound.
+			first := -1
+			for j, p := range x.Ring {
+				if !slices.Contains(c.Candidates, p.Node) {
+					continue
+				}
+				if first < 0 {
+					first = j
+				}
+				if p.Position >= c.Position {
+					first = j
+					break
+				}
+			}
+			if first < 0 || c.Node != x.Ring[first].Node {
+				return fmt.Errorf("ring disagrees with call %d", c.Number)
+			}
+		}
+	}
+	return nil
+}
+
+func checkRelease(r recording, sources map[string]snippet) error {
+	var local recording
+	if err := local.sourceVersion(context.Background()); err != nil {
+		return err
+	}
+	if r.Modified || local.Modified || r.Revision != local.Revision {
+		return fmt.Errorf("release requires a clean checkout and a clean recording of the same commit")
+	}
+	for id, s := range sources {
+		if s.Revision != r.Revision {
+			return fmt.Errorf("source mismatch for %s", id)
+		}
+	}
+	// Public reachability matters even when the local Git history is complete.
+	client := http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get("https://api.github.com/repos/ecstasoy/RPCinGo/commits/" + r.Revision)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	var info struct {
+		SHA string `json:"sha"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&info) != nil || info.SHA != r.Revision {
+		return fmt.Errorf("cannot verify public GitHub revision %s (%s)", r.Revision, resp.Status)
+	}
+	return nil
+}
+
+func exportSite(input, out string, release bool) error {
+	raw, err := os.ReadFile(input)
+	if err != nil {
+		return err
+	}
+	var r recording
+	if err = json.Unmarshal(raw, &r); err != nil {
+		return err
+	}
+	if err = validateRecording(r); err != nil {
+		return err
+	}
+	sources := loadSources()
+	for id, s := range sources {
+		if s.Code == "" || s.Line < 1 {
+			return fmt.Errorf("cannot extract source %s", id)
+		}
+		if s.Revision != r.Revision {
+			s.Revision = ""
+			sources[id] = s
+		}
+	}
+	if release {
+		if err = checkRelease(r, sources); err != nil {
+			return err
+		}
+	}
+	if _, err = os.Lstat(out); err == nil {
+		return fmt.Errorf("output %s already exists, choose a new directory", out)
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err = os.MkdirAll(filepath.Dir(out), 0755); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(filepath.Dir(out), ".replay-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	m := siteManifest{Version: r.Version, Revision: r.Revision, RecordedAt: r.RecordedAt, Modified: r.Modified, RevisionSource: r.RevisionSource, Release: release, SHA256: map[string]string{}}
+	write := func(path string, b []byte) error {
+		target := filepath.Join(tmp, path)
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			return err
+		}
+		m.SHA256[path] = fmt.Sprintf("%x", sha256.Sum256(b))
+		return os.WriteFile(target, b, 0644)
+	}
+	writeJSON := func(path string, v any) error {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		return write(path, b)
+	}
+	err = fs.WalkDir(web, "web", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := web.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if path == "web/index.html" {
+			path = "index.html"
+			if !bytes.Contains(b, []byte(`data-mode="live"`)) {
+				return fmt.Errorf("missing replay mode switch")
+			}
+			b = bytes.Replace(b, []byte(`data-mode="live"`), []byte(`data-mode="replay"`), 1)
+		}
+		return write(path, b)
+	})
+	if err != nil {
+		return err
+	}
+	for _, x := range r.Scenarios {
+		m.Scenarios = append(m.Scenarios, scenarioIndex{x.Name, len(x.Frames)})
+		if err = writeJSON("data/"+x.Name+".json", x); err != nil {
+			return err
+		}
+	}
+	if err = writeJSON("data/sources.json", sources); err != nil {
+		return err
+	}
+	module, err := replayModule()
+	if err != nil {
+		return err
+	}
+	if err = write("mount.mjs", module); err != nil {
+		return err
+	}
+	if err = write("data/en.json", englishMessages); err != nil {
+		return err
+	}
+	if err = writeJSON("manifest.json", m); err != nil {
+		return err
+	}
+	if err = os.Chmod(tmp, 0755); err != nil {
+		return err
+	}
+	return os.Rename(tmp, out)
+}

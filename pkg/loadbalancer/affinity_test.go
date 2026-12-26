@@ -49,3 +49,20 @@ func TestPickOptionsKeyAccessor(t *testing.T) {
 		t.Errorf("nil.Key() = %q, want empty", got)
 	}
 }
+
+func TestRingSnapshot(t *testing.T) {
+	ch := NewConsistentHash().(*ConsistentHash)
+	a := registry.NewServiceInstance("Svc", "127.0.0.1", 9000)
+	if _, err := ch.Pick(t.Context(), []*registry.ServiceInstance{a}); err != nil {
+		t.Fatal(err)
+	}
+	ring := ch.RingSnapshot()
+	pos := HashPosition(a.ID + "-0")
+	if len(ring) != defaultVirtualNodes || ring[pos] != a.ID {
+		t.Fatal("missing virtual nodes")
+	}
+	delete(ring, pos)
+	if ch.RingSnapshot()[pos] != a.ID {
+		t.Fatal("snapshot changed live routing")
+	}
+}
