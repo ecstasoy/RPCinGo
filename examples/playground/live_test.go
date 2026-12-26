@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -197,4 +198,51 @@ func TestLiveSocket(t *testing.T) {
 		second.Close()
 		t.Fatal("replaced a running listener")
 	}
+}
+
+func TestLiveCapacity(t *testing.T) {
+	h := &liveHub{ctx: t.Context()}
+	check := func(method string, cookie *http.Cookie, status, used int) {
+		t.Helper()
+		r := liveRequest(method, "session", "")
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var got struct {
+			Active   bool         `json:"active"`
+			Capacity liveCapacity `json:"capacity"`
+		}
+		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &got) != nil ||
+			got.Active != (cookie != nil) || got.Capacity != (liveCapacity{Used: used, Available: liveSlots - used}) {
+			t.Fatalf("unexpected status %d or capacity %s", w.Code, w.Body)
+		}
+		for _, s := range h.slots {
+			if s != nil && strings.Contains(w.Body.String(), s.token) {
+				t.Fatal("leaked a token")
+			}
+		}
+	}
+	check("GET", nil, 200, 0)
+	s := newLiveSession(t.Context())
+	defer s.cancel()
+	h.slots[0] = s
+	s.streams = 3
+	touched := s.touched
+	check("GET", nil, 200, 1)
+	check("GET", &http.Cookie{Name: liveCookie, Value: s.token}, 200, 1)
+	if s.touched != touched || s.streams != 3 {
+		t.Fatal("poll changed session activity")
+	}
+	for i := 1; i < liveSlots; i++ {
+		h.slots[i] = newLiveSession(t.Context())
+		t.Cleanup(h.slots[i].cancel)
+	}
+	check("GET", nil, 200, liveSlots)
+	check("POST", nil, 429, liveSlots)
+	s.cancel()
+	check("GET", nil, 200, liveSlots)
+	h.slots[0] = nil
+	check("GET", nil, 200, liveSlots-1)
 }

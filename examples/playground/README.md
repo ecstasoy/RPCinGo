@@ -430,7 +430,11 @@ share one cluster. Refreshing does not extend its lifetime.
 - An HttpOnly, SameSite=Strict cookie scopes access to `/api/rpcingo/live/`.
   Use GET, POST and DELETE on `session` to inspect, allocate and release.
   The remaining routes follow the [dashboard API](#http-api-and-sse) under
-  the Live prefix. Writes require a matching Origin and `X-RPCinGo: live`.
+  the Live prefix. A session check returns `capacity.used` and
+  `capacity.available`, including for visitors without a cookie. Starting,
+  disconnected and closing clusters count until their slot is released.
+  Reading these counts neither reserves a slot nor extends the idle timeout.
+  Writes require a matching Origin and `X-RPCinGo: live`.
   Each session can have three SSE streams and six control writes per second.
 - A cluster expires after ten minutes, even with an open stream. With no
   streams and no further control or data requests, cleanup starts after

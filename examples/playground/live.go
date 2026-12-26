@@ -216,6 +216,25 @@ func (h *liveHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.handler.ServeHTTP(w, r)
 }
 
+type liveCapacity struct {
+	Used      int `json:"used"`
+	Available int `json:"available"`
+}
+
+// Count reserved slots, including startup and teardown. Reading capacity
+// never touches a session's idle timer or reveals other visitors' identities.
+func (h *liveHub) capacity() liveCapacity {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	used := 0
+	for _, s := range h.slots {
+		if s != nil {
+			used++
+		}
+	}
+	return liveCapacity{Used: used, Available: len(h.slots) - used}
+}
+
 func (h *liveHub) session(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost && r.Method != http.MethodDelete {
 		apiError(w, 405, "invalid method")
@@ -245,10 +264,11 @@ func (h *liveHub) session(w http.ResponseWriter, r *http.Request) {
 	}
 	if s == nil {
 		if start {
-			apiError(w, 429, "all clusters busy")
+			w.WriteHeader(http.StatusTooManyRequests)
+			json.NewEncoder(w).Encode(map[string]any{"error": "cluster unavailable", "capacity": h.capacity()})
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]bool{"active": false})
+		json.NewEncoder(w).Encode(map[string]any{"active": false, "capacity": h.capacity()})
 		return
 	}
 	if start {
@@ -269,7 +289,7 @@ func (h *liveHub) session(w http.ResponseWriter, r *http.Request) {
 		cookie.MaxAge = int(liveTTL.Seconds())
 		http.SetCookie(w, cookie)
 	}
-	json.NewEncoder(w).Encode(map[string]any{"active": true, "seconds": (time.Until(s.expires) + time.Second - 1) / time.Second, "maxNodes": liveNodeLimit})
+	json.NewEncoder(w).Encode(map[string]any{"active": true, "capacity": h.capacity(), "seconds": (time.Until(s.expires) + time.Second - 1) / time.Second, "maxNodes": liveNodeLimit})
 }
 
 func (h *liveHub) routes(root string) http.Handler {
