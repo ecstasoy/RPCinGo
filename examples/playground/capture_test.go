@@ -21,24 +21,24 @@ func TestCaptureAllowlist(t *testing.T) {
 		RequestID: 1, ResponseID: 1, Reply: &pingReply{"B", demoMessage},
 		Before: "CLOSED", After: "CLOSED",
 	}
-	success, err := exportCall(start, sample{trace: tr})
+	success, err := exportCall(start, sample{trace: tr}, initialNodes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tr.Reply, tr.ResponseID, tr.Error = nil, 0, private
-	failure, err := exportCall(start, sample{trace: tr, err: errors.New(private)})
+	failure, err := exportCall(start, sample{trace: tr, err: errors.New(private)}, initialNodes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rejected, err := exportCall(start, sample{trace: &callTrace{Number: 3, At: start, Before: "OPEN", After: "OPEN"}, rejected: true, err: circuitbreaker.ErrCircuitOpen})
+	rejected, err := exportCall(start, sample{trace: &callTrace{Number: 3, At: start, Before: "OPEN", After: "OPEN"}, rejected: true, err: circuitbreaker.ErrCircuitOpen}, initialNodes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tr.Request.Message = private
-	if _, err := exportCall(start, sample{trace: tr, err: errors.New(private)}); err == nil {
+	if _, err := exportCall(start, sample{trace: tr, err: errors.New(private)}, initialNodes); err == nil {
 		t.Fatal("accepted unreviewed request")
 	}
-	if _, err := exportEvent(start, event{start, "control", private}); err == nil {
+	if _, err := exportEvent(start, event{start, "control", private}, initialNodes); err == nil {
 		t.Fatal("accepted free-form event")
 	}
 	buf, err := json.Marshal([]recordedCall{success, failure, rejected})
@@ -93,5 +93,29 @@ func TestCaptureRollingWindow(t *testing.T) {
 	v := d.view(d.started.Add(4*time.Second - time.Millisecond))
 	if v.Traffic.Success != 90 || v.Traffic.AttemptsPerSecond != 30 {
 		t.Fatalf("truncated high-rate window: %+v", v.Traffic)
+	}
+}
+
+func TestReplaySizes(t *testing.T) {
+	for _, size := range replaySizes {
+		calls := sampleSize(size)
+		weights := weightsFor(size)
+		sum := 0
+		for _, weight := range weights {
+			sum += int(weight - '0')
+		}
+		if len(weights) != size || sum != size*2 || calls%sum != 0 || calls%3 != 0 || !isDemoKey(demoKey(calls/3-1)) {
+			t.Fatalf("incomplete rotations for %d nodes", size)
+		}
+		members := nodeIDs[:size]
+		order := append(membership{}, members...)
+		order[0], order[1] = order[1], order[0]
+		if !sameCandidates(order, members) {
+			t.Fatal("wrong candidate membership")
+		}
+		order[0] = order[1]
+		if sameCandidates(order, members) {
+			t.Fatal("accepted a duplicate candidate")
+		}
 	}
 }

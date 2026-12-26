@@ -41,7 +41,7 @@ traffic started (20 calls/s target). start / pause, kill / restart B, inject / c
 ## Capture real experiments
 
 Run this from a Git checkout with the same test etcd as above. Live can stay
-open. Capture starts its own three TCP processes on loopback ports 18181–18183,
+open. Capture starts its own TCP processes on loopback ports starting at 18181,
 uses a fresh `/rpcingo/capture/<run>/` prefix per scenario and opens no HTTP
 listener. Run one capture at a time. Choose a new file in an existing directory.
 
@@ -49,14 +49,30 @@ listener. Run one capture at a time. Choose a new file in an existing directory.
 go run ./examples/playground -capture "examples/playground/recordings/local-$(date +%s).json"
 ```
 
-Allow about 40–55 seconds locally. Each scenario has a 40-second deadline and
-a new client, breaker and cluster. The 60 startup verification calls are excluded.
-The file is published only after all six scenarios and deregistration checks
+The default is a three-node recording (v2). For the full public replay (v3),
+reserve ports 18181–18280 and allow several minutes:
+
+```sh
+go run ./examples/playground -capture /tmp/rpc-showcase.json -all-sizes
+```
+
+| Nodes | Calls per policy | Distinct keys | Weighted rotation |
+| --- | --- | --- | --- |
+| 3 | 90 | 30 | 3, 2, 1 |
+| 10 | 120 | 40 | repeat 3, 2, 1 three times, then 2 |
+| 30 | 180 | 60 | repeat 3, 2, 1 ten times |
+| 100 | 600 | 200 | repeat 3, 2, 1 thirty-three times, then 2 |
+
+Each of the 24 experiments has a fresh cluster, client and breaker. Each attempt
+has a 70-second deadline. Startup verification calls are excluded. The hash
+experiment retries with fresh instances if no key lands on B. Within each
+size the policies use equal prefixes and the failure scenarios run separately.
+The file is published only after all requested scenarios and deregistration checks
 succeed. Existing files are never overwritten. On Ctrl+C, allow up to eight
 seconds for the killed node's lease to expire after process shutdown. A failed
 registry check returns an error. The console is for local diagnostics only.
 
-| Scenario | Target | Evidence required |
+| Scenario | Target | Evidence required (three-node example) |
 | --- | --- | --- |
 | `baseline` | 30 calls/s | 90 consecutive successes, 30 per node in a repeating rotation |
 | `failover` | 20 calls/s | B exits, a call to B fails, both etcd and the client omit B, then a restarted B replies after the cluster stabilizes |
@@ -65,7 +81,10 @@ registry check returns an error. The console is for local diagnostics only.
 | `weighted` | 30 calls/s | 90 successful calls, 45 to A, 30 to B and 15 to C |
 | `hash` | 30 calls/s | Three rounds of 30 fixed keys, then B exits and the same 30 keys are sent to A and C |
 
-### Recording format v2
+### Recording formats v2 and v3
+
+- Version 3 adds a `size` to each scenario and manifest entry. The three-node
+  paths are unchanged. Other files carry the size, e.g. `data/hash-100.json`.
 
 - The root contains `version`, `method`, rolling traffic `windowSeconds`, UTC
   `recordedAt`, `revision`, `revisionSource`, `modified` and `scenarios`.
@@ -91,10 +110,10 @@ registry check returns an error. The console is for local diagnostics only.
 
 - Weighted runs record `weights` in node order. The hash run includes the
   sorted virtual positions from the live picker, with instance IDs replaced by
-  A, B and C. Each hash call carries one fixed key (`demo-01` through `demo-30`)
+  node labels. Each hash call carries one fixed key (up to `demo-200`)
   and its ring position. While waiting for both registry and picker to omit B,
   the client probes a key on a surviving node. These probes remain visible in
-  the timeline. Only the final 30 calls are used for the second mapping.
+  the timeline. Only the final pass is used for the second mapping.
 
 Run just the capture tests alongside Live with the same test etcd. They verify
 the high-rate baseline, sequence and timestamps, both recovery paths, redaction,
@@ -121,8 +140,8 @@ Open [the replay](http://127.0.0.1:8189/projects/rpcingo/lab/) with a trailing
 slash. Any static HTTP server works. Direct `file://` access can block JSON
 requests. The exported site needs no Go process, etcd, SSE, API proxy or CDN.
 
-Open **策略对比** (`#compare`) to load all four policy runs. The slider
-compares the same number of completed calls from each run, up to 90.
+Choose **集群规模** or open `?nodes=100#compare` to load all four policy runs
+for that size. The slider compares equal prefixes of the selected runs.
 The 12 most recent picks and the cumulative counts share the same cursor.
 Select a policy to inspect that call alongside its implementation. On the
 ring, select a key to compare its three original picks with its destination

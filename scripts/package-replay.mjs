@@ -9,7 +9,7 @@ const sha = data => createHash('sha256').update(data).digest('hex');
 const raw = readFileSync(join(dir, 'manifest.json'));
 const manifest = JSON.parse(raw);
 assert.ok(manifest.release === true && manifest.modified === false);
-assert.equal(manifest.version, 2);
+assert.ok([2, 3].includes(manifest.version));
 const files = Object.fromEntries(['manifest.json', ...Object.keys(manifest.sha256)].sort().map(name => {
   assert.match(name, /^(?:[a-z]+\/)*[a-zA-Z0-9-]+\.[a-z0-9]+$/);
   const data = name === 'manifest.json' ? raw : readFileSync(join(dir, name));

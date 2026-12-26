@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 )
 
 type scenarioIndex struct {
+	Size  int    `json:"size,omitempty"`
 	Name  string `json:"name"`
 	Calls int    `json:"calls"`
 }
@@ -40,17 +42,26 @@ func validateRecording(r recording) error {
 	if r.Version == 1 {
 		names = names[:3]
 	}
-	if (r.Version != 1 && r.Version != 2) || !commitID.MatchString(r.Revision) || r.RecordedAt.IsZero() ||
-		r.Method != service+".Ping" || r.WindowSeconds != 3 || len(r.Scenarios) != len(names) {
+	sizes := replaySizes[:1]
+	if r.Version == 3 {
+		sizes = replaySizes
+	}
+	if (r.Version < 1 || r.Version > 3) || !commitID.MatchString(r.Revision) || r.RecordedAt.IsZero() ||
+		r.Method != service+".Ping" || r.WindowSeconds != 3 || len(r.Scenarios) != len(names)*len(sizes) {
 		return fmt.Errorf("expected a complete Playground recording")
 	}
-	for i, name := range names {
-		x := r.Scenarios[i]
+	for i, x := range r.Scenarios {
+		name := names[i%len(names)]
+		size := sizes[i/len(names)]
+		members := nodeIDs[:size]
+		if r.Version == 3 && x.Size != size || r.Version < 3 && x.Size != 0 {
+			return fmt.Errorf("invalid cluster size for %s", name)
+		}
 		if x.Name != name || x.Algorithm != policies[name] || x.Rate < 1 || len(x.Frames) == 0 {
 			return fmt.Errorf("invalid scenario %s", name)
 		}
-		if r.Version == 2 {
-			if err := validatePolicy(x); err != nil {
+		if r.Version >= 2 {
+			if err := validatePolicy(x, members); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
 		}
@@ -62,20 +73,20 @@ func validateRecording(r recording) error {
 				return fmt.Errorf("unexpected affinity data")
 			}
 			if c.Number != uint64(j+1) || c.StartUS < last || c.Micros < 0 || c.StartUS+c.Micros > f.AtUS ||
-				f.Breaker.State != c.After || len(f.Nodes) != len(initialNodes) {
+				f.Breaker.State != c.After || len(f.Nodes) != size {
 				return fmt.Errorf("invalid %s frame %d", name, j+1)
 			}
 			for _, e := range f.Events {
 				if e.AtUS < eventAt || e.AtUS > f.AtUS {
 					return fmt.Errorf("invalid %s event time", name)
 				}
-				if !validRecordedEvent(e.Kind, e.Message) {
+				if !validRecordedEvent(e.Kind, e.Message, members) {
 					return fmt.Errorf("invalid %s event", name)
 				}
 				eventAt = e.AtUS
 			}
 			for k, node := range f.Nodes {
-				if node.Name != initialNodes[k] {
+				if node.Name != members[k] {
 					return fmt.Errorf("invalid node label")
 				}
 			}
@@ -95,7 +106,7 @@ func validateRecording(r recording) error {
 				}
 			case "success", "injected-error", "rpc-error":
 				for _, node := range c.Candidates {
-					if !slices.Contains(initialNodes, node) {
+					if !slices.Contains(members, node) {
 						return fmt.Errorf("invalid candidate label")
 					}
 				}
@@ -116,7 +127,7 @@ func validateRecording(r recording) error {
 		}
 		end := x.Frames[len(x.Frames)-1]
 		if end.Fault || name != "hash" && end.Down != "" || end.Call.After != "CLOSED" || end.Call.Outcome != "success" ||
-			name == "baseline" && len(x.Frames) != 90 ||
+			name == "baseline" && len(x.Frames) != sampleSize(size) ||
 			name == "failover" && (!hadFailure || end.Call.Node != "B") ||
 			name == "breaker" && (!hadFailure || !rejected || !probed) {
 			return fmt.Errorf("incomplete %s recording", name)
@@ -125,9 +136,33 @@ func validateRecording(r recording) error {
 	return nil
 }
 
+// Discovery order is part of the trace, but membership is independent of it.
+func sameCandidates(got, want membership) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	var present [maxNodes]bool
+	for _, name := range got {
+		i, ok := nodeIndex[name]
+		if !ok || present[i] {
+			return false
+		}
+		present[i] = true
+	}
+	for _, name := range want {
+		if !present[nodeIndex[name]] {
+			return false
+		}
+	}
+	return true
+}
+
 // Validate comparisons against the observations, including the real ring.
 // Random picks have no quota. A sample need not be exactly uniform.
-func validatePolicy(x experiment) error {
+func validatePolicy(x experiment, members membership) error {
+	size := len(members)
+	comparisonCalls := sampleSize(size)
+	keyCount := comparisonCalls / 3
 	if x.Name != "hash" && len(x.Ring) != 0 || x.Name != "weighted" && x.Weights != "" {
 		return fmt.Errorf("unexpected policy metadata")
 	}
@@ -137,58 +172,64 @@ func validatePolicy(x experiment) error {
 	if x.Rate != 30 || len(x.Frames) < comparisonCalls || x.Name != "hash" && len(x.Frames) != comparisonCalls {
 		return fmt.Errorf("incomplete comparison")
 	}
-	var counts [3]int
+	counts := make([]int, size)
 	for _, f := range x.Frames[:comparisonCalls] {
 		c := f.Call
-		if f.Down != "" || f.Fault || c.Outcome != "success" || !slices.Contains(initialNodes, c.Node) || len(c.Candidates) != 3 {
-			return fmt.Errorf("invalid three-node sample")
+		if f.Down != "" || f.Fault || c.Outcome != "success" || !slices.Contains(members, c.Node) || !sameCandidates(c.Candidates, members) {
+			return fmt.Errorf("invalid comparison sample")
 		}
 		counts[nodeIndex[c.Node]]++
 	}
 	switch x.Name {
 	case "baseline":
-		if counts != [3]int{30, 30, 30} {
-			return fmt.Errorf("uneven rotation")
+		for _, n := range counts {
+			if n != comparisonCalls/size {
+				return fmt.Errorf("uneven rotation")
+			}
 		}
 	case "weighted":
-		if x.Weights != "321" || counts != [3]int{45, 30, 15} {
-			return fmt.Errorf("invalid 3:2:1 rotation")
+		if x.Weights != weightsFor(size) {
+			return fmt.Errorf("invalid weights")
+		}
+		for i, n := range counts {
+			if n != int(x.Weights[i]-'0')*comparisonCalls/(size*2) {
+				return fmt.Errorf("invalid weighted rotation")
+			}
 		}
 	case "hash":
 		if len(x.Ring) == 0 || len(x.Frames) <= comparisonCalls+keyCount || counts[1] == 0 {
 			return fmt.Errorf("missing remapping evidence")
 		}
 		for i, p := range x.Ring {
-			if !slices.Contains(initialNodes, p.Node) || i > 0 && p.Position <= x.Ring[i-1].Position {
+			if !slices.Contains(members, p.Node) || i > 0 && p.Position <= x.Ring[i-1].Position {
 				return fmt.Errorf("invalid ring")
 			}
 		}
+		survivors := slices.Concat(members[:1], members[2:])
 		for i, f := range x.Frames {
 			c := f.Call
 			if !isDemoKey(c.Key) || c.Position != loadbalancer.HashPosition(c.Key) || c.Outcome != "success" {
 				return fmt.Errorf("invalid affinity probe")
 			}
-			if i < comparisonCalls && c.Key != demoKey(i) {
+			if i < comparisonCalls && c.Key != demoKey(i%keyCount) {
 				return fmt.Errorf("unexpected key order")
 			}
-			if i >= len(x.Frames)-keyCount && (c.Key != demoKey(i-len(x.Frames)+keyCount) || f.Down != "B" || len(c.Candidates) != 2 || !slices.Contains(c.Candidates, "A") || !slices.Contains(c.Candidates, "C")) {
+			if i >= comparisonCalls && i < len(x.Frames)-keyCount &&
+				(f.Down != "B" || c.Key != x.Frames[comparisonCalls].Call.Key || !sameCandidates(c.Candidates, members) && !sameCandidates(c.Candidates, survivors)) {
+				return fmt.Errorf("invalid waiting probe")
+			}
+			if i >= len(x.Frames)-keyCount && (c.Key != demoKey(i-len(x.Frames)+keyCount) || f.Down != "B" || !sameCandidates(c.Candidates, survivors)) {
 				return fmt.Errorf("invalid remapping")
 			}
 			// Walk clockwise to the next surviving virtual node, including wraparound.
-			first := -1
-			for j, p := range x.Ring {
-				if !slices.Contains(c.Candidates, p.Node) {
-					continue
-				}
-				if first < 0 {
-					first = j
-				}
-				if p.Position >= c.Position {
-					first = j
-					break
+			first, _ := slices.BinarySearchFunc(x.Ring, c.Position, func(p ringPoint, pos uint32) int { return cmp.Compare(p.Position, pos) })
+			first %= len(x.Ring)
+			if !slices.Contains(c.Candidates, "B") {
+				for hops := 0; hops < len(x.Ring) && x.Ring[first].Node == "B"; hops++ {
+					first = (first + 1) % len(x.Ring)
 				}
 			}
-			if first < 0 || c.Node != x.Ring[first].Node {
+			if c.Node != x.Ring[first].Node {
 				return fmt.Errorf("ring disagrees with call %d", c.Number)
 			}
 		}
@@ -302,8 +343,12 @@ func exportSite(input, out string, release bool) error {
 		return err
 	}
 	for _, x := range r.Scenarios {
-		m.Scenarios = append(m.Scenarios, scenarioIndex{x.Name, len(x.Frames)})
-		if err = writeJSON("data/"+x.Name+".json", x); err != nil {
+		m.Scenarios = append(m.Scenarios, scenarioIndex{x.Size, x.Name, len(x.Frames)})
+		file := x.Name
+		if x.Size > 3 {
+			file += fmt.Sprintf("-%d", x.Size)
+		}
+		if err = writeJSON("data/"+file+".json", x); err != nil {
 			return err
 		}
 	}

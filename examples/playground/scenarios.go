@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"RPCinGo/pkg/circuitbreaker"
@@ -17,37 +20,61 @@ var policies = map[string]string{
 	"random": "random", "weighted": "weighted-round-robin", "hash": "consistent-hash",
 }
 
-const comparisonCalls = 90
-const keyCount = 30
+var replaySizes = []int{3, 10, 30, 100}
 
-func demoKey(i int) string { return fmt.Sprintf("demo-%02d", i%keyCount+1) }
-func isDemoKey(key string) bool {
-	for i := range keyCount {
-		if key == demoKey(i) {
-			return true
-		}
+// All four policies use the same prefix. Cover complete round-robin and
+// weighted rotations, then reuse the exact same key pool for three passes.
+func sampleSize(size int) int {
+	if size == 3 {
+		return 90
 	}
-	return false
+	return max(120, 6*size)
+}
+func weightsFor(size int) string {
+	return strings.Repeat("321", size/3) + strings.Repeat("2", size%3)
+}
+func demoKey(i int) string { return fmt.Sprintf("demo-%02d", i+1) }
+func isDemoKey(key string) bool {
+	i, err := strconv.Atoi(strings.TrimPrefix(key, "demo-"))
+	return err == nil && i >= 1 && i <= sampleSize(maxNodes)/3 && key == demoKey(i-1)
 }
 
-func captureScenario(parent context.Context, name string) (experiment, error) {
+var errNoMigration = errors.New("no demo key selected node B")
+
+func captureScenario(parent context.Context, name string, size int) (experiment, error) {
+	// Instance IDs include the start time. If the entire fixed pool missed
+	// B, obtain a fresh real ring instead of inventing a migration.
+	for attempt := 1; ; attempt++ {
+		x, err := recordScenario(parent, name, size)
+		if !errors.Is(err, errNoMigration) || attempt >= 5 || parent.Err() != nil {
+			return x, err
+		}
+		log.Printf("retry %d-node hash: %v", size, err)
+	}
+}
+
+func recordScenario(parent context.Context, name string, size int) (experiment, error) {
+	members := nodeIDs[:size]
 	x := experiment{Name: name, Algorithm: policies[name], Rate: defaultSettings.Rate}
 	if name != "failover" && name != "breaker" {
 		x.Rate = 30 // More than the SSE trace history can retain between pushes.
 	}
-	ctx, cancel := context.WithTimeout(parent, 40*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 70*time.Second)
 	defer cancel()
 	run := time.Now().UnixNano()
-	err := runCluster(ctx, run, func(c *cluster) error {
-		d := newDemo(c)
+	err := runWithNodes(ctx, run, 0, members, func(c *cluster) error {
+		d := newDemoWithMembers(c, members)
 		o := defaultSettings
 		o.Algorithm = x.Algorithm
+		if name == "weighted" {
+			o.Weights = weightsFor(size)
+		}
 		if err := d.configure(o); err != nil {
 			return err
 		}
 		d.events = d.events[:1] // Configuration is scenario metadata, before traffic.
 		if name == "weighted" {
-			x.Weights = o.Weights[:len(initialNodes)]
+			x.Weights = o.Weights
 		}
 		d.options.Rate, d.options.Message = x.Rate, demoMessage
 		c.wg.Go(d.pollRegistry)
@@ -89,6 +116,9 @@ func (x *experiment) run(d *demo) error {
 	ticker := time.NewTicker(time.Second / time.Duration(x.Rate))
 	defer ticker.Stop()
 	phase := "warmup"
+	comparisonCalls := sampleSize(len(d.members))
+	keyCount := comparisonCalls / 3
+	hitB := false
 	var probe string
 	var remapped int
 	for {
@@ -102,7 +132,7 @@ func (x *experiment) run(d *demo) error {
 		if x.Name == "hash" {
 			switch phase {
 			case "warmup":
-				d.options.Key = demoKey(len(x.Frames))
+				d.options.Key = demoKey(len(x.Frames) % keyCount)
 			case "waiting":
 				d.options.Key = probe
 			case "remapping":
@@ -120,6 +150,12 @@ func (x *experiment) run(d *demo) error {
 			case phase == "warmup":
 				if s.selected != "B" {
 					probe = s.trace.Key
+				} else {
+					hitB = true
+				}
+				if len(x.Frames) == keyCount && !hitB {
+					err = errNoMigration
+					break
 				}
 				if len(x.Frames) == comparisonCalls {
 					if probe == "" {
@@ -148,9 +184,11 @@ func (x *experiment) run(d *demo) error {
 }
 
 func (x *experiment) advance(d *demo, s sample, phase string) (string, error) {
+	size := len(d.members)
+	comparisonCalls := uint64(sampleSize(size))
 	switch phase {
 	case "warmup":
-		if s.err != nil || !slices.Equal(s.candidates, initialNodes) || d.down != "" {
+		if s.err != nil || !slices.Equal(s.candidates, d.members) || d.down != "" {
 			return "", fmt.Errorf("unexpected warmup failure")
 		}
 		if x.Name == "random" || x.Name == "weighted" {
@@ -159,21 +197,26 @@ func (x *experiment) advance(d *demo, s sample, phase string) (string, error) {
 			}
 			return phase, nil
 		}
-		if d.calls <= 3 {
+		if len(x.Frames) <= size {
 			for _, previous := range x.Frames[:len(x.Frames)-1] {
 				if previous.Call.Node == s.selected {
 					return "", fmt.Errorf("duplicate node in first rotation")
 				}
 			}
-		} else if s.selected != x.Frames[len(x.Frames)-4].Call.Node {
+		} else if s.selected != x.Frames[len(x.Frames)-size-1].Call.Node {
 			return "", fmt.Errorf("round-robin order changed during warmup")
 		}
 		if x.Name == "baseline" {
 			if d.calls == comparisonCalls {
 				return "done", nil
 			}
-		} else if s.stable {
+		} else if s.stable && len(x.Frames) >= size {
 			if x.Name == "failover" {
+				// Kill immediately before B's next turn, even if one rotation
+				// would take the entire five-second registration lease.
+				if x.Frames[len(x.Frames)-size].Call.Node != "B" {
+					return phase, nil
+				}
 				return "killed", d.apply("kill")
 			}
 			return "injecting", d.apply("inject")

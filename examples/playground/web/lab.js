@@ -228,7 +228,7 @@ function showTrace(){
   $("stages").classList.toggle("moving",!!timer||(isReplay?player.playing:!locked && live && current?.running));
   const i=Math.min(step,last);
   const names=(t.candidates||[]).join(" → ");
-  const compact=t.candidates?.length>5?t.candidates.length+" 个候选节点":names;
+  const compact=t.candidates?.length>5?t.candidates.length+(en?" candidates":" 个候选节点"):names;
   const policy=tx(algorithms[t.algorithm]);
   const values=[t.rejected?"OPEN · 拒绝":t.before==="CLOSED"?"CLOSED · 放行":"半开探测","Playground.Ping",compact,
     policy+" · "+(t.node||"—"),t.endpoint||(tx("节点 ")+t.node),"ID "+t.requestId+" · JSON",tx("节点 ")+t.node+" · Ping",t.error?"RPC 错误":"ID "+t.responseId+tx(" · 已匹配")];
@@ -351,7 +351,7 @@ function showPage(){
       comparison.open();
     } else comparison.pause();
     if (!lib && !comparing) $("subtitle").textContent=active.hash==="#monitor"
-      ?"回看三节点集群的服务注册、流量分配与熔断恢复。"
+      ?"回看集群的服务注册、流量分配与熔断恢复。"
       :"从一次真实的 Ping 出发，对照请求、响应与 Go 源码。";
   }
   $("subtitle").textContent=tx($("subtitle").textContent);

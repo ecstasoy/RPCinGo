@@ -33,7 +33,7 @@ function svg(tag, attrs) {
 
 // Animate only routes that are receiving calls. Each dot represents a flow,
 // not an individual RPC (the feed contains aggregate counters).
-let routes=[];
+let routes=[], replayNode;
 function buildNodes(count) {
   const big=count>5;
   $("matrix").hidden=!big;
@@ -43,7 +43,13 @@ function buildNodes(count) {
       $("cells").replaceChildren(...Array.from({length:count},(_,i)=>{
         const b=document.createElement("button");
         b.onclick=()=>{
-          if(!current || current.down)return;
+          if(!current)return;
+          if(isReplay){
+            replayNode=current.nodes[i].name;
+            renderMatrix(current);
+            return;
+          }
+          if(current.down)return;
           $("victim").value=current.nodes[i].name;
           $("victim").onchange();
         };
@@ -117,22 +123,26 @@ function renderNode(node, index, v) {
 
 function renderMatrix(v){
   if(!v || v.nodes.length<=5)return;
-  const selected=$("victim").value;
+  const selected=isReplay ? replayNode||v.traces[0]?.node||v.nodes[0].name : $("victim").value;
   const count=key=>v.nodes.filter(n=>n[key]).length;
-  $("membership").textContent="进程 "+count("running")+" · 注册 "+(v.nodes[0].registered==null?"未知":count("registered"))+" · 候选 "+count("candidate");
+  $("membership").textContent=en
+    ?"Running "+count("running")+" · Registered "+(v.nodes[0].registered==null?"—":count("registered"))+" · Candidates "+count("candidate")
+    :"进程 "+count("running")+" · 注册 "+(v.nodes[0].registered==null?"未知":count("registered"))+" · 候选 "+count("candidate");
   v.nodes.forEach((n,i)=>{
     const b=$("cells").children[i];
     const bad=!n.running||affected(n,v);
-    const status=!live?"上次状态":!n.running?"已停止":bad?scenarios[v.settings.scenario]:!n.registered||!n.candidate?"同步中":n.picks?"有选址":"无选址";
-    b.dataset.state=!live?"idle":bad?"bad":!n.registered||!n.candidate?"wait":n.picks?"hit":"idle";
+    const status=!live&&!isReplay?"上次状态":!n.running?"已停止":bad?scenarios[v.settings.scenario]:!n.registered||!n.candidate?"同步中":n.picks?"有选址":"无选址";
+    b.dataset.state=!live&&!isReplay?"idle":bad?"bad":!n.registered||!n.candidate?"wait":n.picks?"hit":"idle";
     if(b.textContent!==n.name)b.textContent=n.name;
-    b.title="节点 "+n.name+" · "+status+" · 选中 "+n.picks+" 次";
+    b.title=en?"Node "+n.name+" · "+tx(status)+" · Picks "+n.picks:"节点 "+n.name+" · "+status+" · 选中 "+n.picks+" 次";
     b.setAttribute("aria-label",b.title);
     b.setAttribute("aria-pressed",n.name===selected);
-    b.disabled=!!v.down && n.name!==selected;
+    b.disabled=!isReplay && !!v.down && n.name!==selected;
     if(n.name===selected){
-      const yes=x=>x==null?"未知":x?"是":"否";
-      $("node-info").textContent="节点 "+n.name+" · "+status+" · 注册 "+yes(n.registered)+" · 候选 "+yes(n.candidate)+" · 选中 "+n.picks+" 次 · 成功 "+n.success+" 次 · 占比 "+pct(n.share);
+      const yes=x=>en?(x==null?"—":x?"yes":"no"):x==null?"未知":x?"是":"否";
+      $("node-info").textContent=en
+        ?"Node "+n.name+" · "+tx(status)+" · Registered "+yes(n.registered)+" · Candidate "+yes(n.candidate)+" · Picks "+n.picks+" · Successes "+n.success+" · Share "+pct(n.share)
+        :"节点 "+n.name+" · "+status+" · 注册 "+yes(n.registered)+" · 候选 "+yes(n.candidate)+" · 选中 "+n.picks+" 次 · 成功 "+n.success+" 次 · 占比 "+pct(n.share);
     }
   });
 }
@@ -162,7 +172,7 @@ function renderGauge(b) {
 
 function describe(v) {
   const b = v.nodes.find(n=>!n.running), state = v.breaker.state;
-  let note = en ? "Round robin distributes calls across "+v.nodes.length+" nodes." : "客户端使用"+algorithms[v.settings.algorithm]+"分配请求，当前有 "+v.nodes.length+" 个候选节点。";
+  let note = en ? tx(algorithms[v.settings.algorithm])+" · "+v.nodes.length+" nodes." : "客户端使用"+algorithms[v.settings.algorithm]+"分配请求，当前有 "+v.nodes.length+" 个候选节点。";
   let flow = ["流量运行中", "good"];
   let breaker = "熔断器关闭，请求正常放行";
   if (!live && !isReplay) {
@@ -214,7 +224,7 @@ const messages = {started:"集群已就绪，开始发送请求", start:"恢复�
 
 function summarize(text){
   const names=text.split(",").filter(Boolean);
-  return names.length>8 ? names.length+" 个节点" : names.join(en ? ", " : "、");
+  return names.length>8 ? names.length+(en?" nodes":" 个节点") : names.join(en ? ", " : "、");
 }
 function renderEvents(events) {
   const filter = $("filter").value;

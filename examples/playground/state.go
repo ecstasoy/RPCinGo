@@ -98,9 +98,13 @@ type demo struct {
 }
 
 func newDemo(c *cluster) *demo {
+	return newDemoWithMembers(c, initialNodes)
+}
+
+func newDemoWithMembers(c *cluster, members membership) *demo {
 	now := time.Now()
-	d := &demo{c: c, cb: newDemoBreaker(), running: true, members: initialNodes, options: defaultSettings, started: now, registryAt: now, pickAt: now,
-		last: sample{registered: initialNodes, candidates: initialNodes}}
+	d := &demo{c: c, cb: newDemoBreaker(), running: true, members: members, options: defaultSettings, started: now, registryAt: now, pickAt: now,
+		last: sample{registered: members, candidates: members}}
 	if c.picker != nil {
 		d.pickAt = c.picker.pickedAt
 	}

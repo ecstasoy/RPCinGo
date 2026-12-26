@@ -37,6 +37,7 @@ type ringPoint struct {
 }
 
 type experiment struct {
+	Size      int             `json:"size,omitempty"`
 	Weights   string          `json:"weights,omitempty"`
 	Ring      []ringPoint     `json:"ring,omitempty"`
 	Name      string          `json:"name"`
@@ -85,7 +86,7 @@ type recordedCall struct {
 
 const demoMessage = "Hello RPCinGo"
 
-func exportCall(start time.Time, s sample) (recordedCall, error) {
+func exportCall(start time.Time, s sample, members membership) (recordedCall, error) {
 	t := s.trace
 	call := recordedCall{Number: t.Number, StartUS: t.At.Sub(start).Microseconds(), Micros: t.Micros,
 		Before: t.Before, After: t.After}
@@ -102,12 +103,12 @@ func exportCall(start time.Time, s sample) (recordedCall, error) {
 	default:
 		return recordedCall{}, fmt.Errorf("unexpected result for request %d", t.Number)
 	}
-	if !slices.Contains(initialNodes, t.Node) || !slices.Contains(t.Candidates, t.Node) ||
+	if !slices.Contains(members, t.Node) || !slices.Contains(t.Candidates, t.Node) ||
 		t.Request == nil || *t.Request != (pingRequest{Message: demoMessage, Fail: t.Request.Fail}) {
 		return recordedCall{}, fmt.Errorf("unexpected input for request %d", t.Number)
 	}
 	for _, name := range t.Candidates {
-		if !slices.Contains(initialNodes, name) {
+		if !slices.Contains(members, name) {
 			return recordedCall{}, fmt.Errorf("unknown candidate for request %d", t.Number)
 		}
 	}
@@ -124,18 +125,23 @@ func exportCall(start time.Time, s sample) (recordedCall, error) {
 }
 
 // Only the closed vocabulary of the scripted experiments is public.
-func validRecordedEvent(kind, message string) bool {
+func validRecordedEvent(kind, message string, members membership) bool {
+	switch kind {
+	case "registry", "candidates":
+		return message == members.String() || message == membership(slices.Concat(members[:1], members[2:])).String()
+	case "process":
+		return message == "B exited" || message == "ready "+members.String()
+	}
 	switch kind + ":" + message {
-	case "traffic:started", "control:kill B", "process:B exited", "control:restart B", "process:ready A,B,C",
-		"registry:A,C", "registry:A,B,C", "candidates:A,C", "candidates:A,B,C",
+	case "traffic:started", "control:kill B", "control:restart B",
 		"control:inject", "control:clear", "breaker:OPEN", "breaker:HALF_OPEN", "breaker:CLOSED":
 		return true
 	}
 	return false
 }
 
-func exportEvent(start time.Time, e event) (recordedEvent, error) {
-	if !validRecordedEvent(e.Kind, e.Message) {
+func exportEvent(start time.Time, e event, members membership) (recordedEvent, error) {
+	if !validRecordedEvent(e.Kind, e.Message, members) {
 		return recordedEvent{}, fmt.Errorf("unexpected event during capture")
 	}
 	return recordedEvent{e.Timestamp.Sub(start).Microseconds(), e.Kind, e.Message}, nil
@@ -143,7 +149,7 @@ func exportEvent(start time.Time, e event) (recordedEvent, error) {
 
 // Called under d.mu, before another tick or registry update can change state.
 func (x *experiment) appendFrame(d *demo, s sample) error {
-	call, err := exportCall(d.started, s)
+	call, err := exportCall(d.started, s, d.members)
 	if err != nil {
 		return err
 	}
@@ -170,7 +176,7 @@ func (x *experiment) appendFrame(d *demo, s sample) error {
 		Nodes: v.Nodes, Traffic: v.Traffic, Breaker: v.Breaker,
 	}
 	for _, e := range v.Events {
-		item, err := exportEvent(d.started, e)
+		item, err := exportEvent(d.started, e, d.members)
 		if err != nil {
 			return err
 		}
@@ -232,13 +238,23 @@ func capture(ctx context.Context, path string) error {
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
-	for _, name := range scenarioNames {
-		x, err := captureScenario(ctx, name)
-		if err != nil {
-			return fmt.Errorf("capture %s: %w", name, err)
+	sizes := replaySizes[:1]
+	if *allSizes {
+		sizes = replaySizes
+		data.Version = 3
+	}
+	for _, size := range sizes {
+		for _, name := range scenarioNames {
+			x, err := captureScenario(ctx, name, size)
+			if err != nil {
+				return fmt.Errorf("capture %d/%s: %w", size, name, err)
+			}
+			if data.Version == 3 {
+				x.Size = size
+			}
+			log.Printf("captured %d/%s: %d completions", size, name, len(x.Frames))
+			data.Scenarios = append(data.Scenarios, x)
 		}
-		log.Printf("captured %s: %d completions", name, len(x.Frames))
-		data.Scenarios = append(data.Scenarios, x)
 	}
 	if err := validateRecording(data); err != nil {
 		return err

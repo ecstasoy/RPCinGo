@@ -112,7 +112,7 @@ func TestCaptureExperiments(t *testing.T) {
 			}
 		case "hash":
 			moved := 0
-			for j, f := range x.Frames[len(x.Frames)-keyCount:] {
+			for j, f := range x.Frames[len(x.Frames)-30:] {
 				before := x.Frames[j].Call
 				if before.Key != f.Call.Key || (before.Node != f.Call.Node) != (before.Node == "B") {
 					t.Fatal("unexpected key migration")

@@ -24,6 +24,8 @@ const service = "Playground"
 
 var capturePath = flag.String("capture", "", "record isolated RPC experiments to a new JSON file")
 
+var allSizes = flag.Bool("all-sizes", false, "capture all four replay sizes (3, 10, 30, 100)")
+
 func main() {
 	log.SetFlags(log.Ltime | log.Lmicroseconds)
 	site := flag.String("live-site", "", "serve a local kunhua.sh static export with private Live clusters")
@@ -36,6 +38,9 @@ func main() {
 	out := flag.String("out", "", "new directory for the static site")
 	release := flag.Bool("release", false, "require a clean, published recording revision")
 	flag.Parse()
+	if *allSizes && *capturePath == "" {
+		log.Fatal("-all-sizes requires -capture")
+	}
 	if *nodePort != 0 {
 		if *node == "" || *nodePort < 1024 || *nodePort > 65535-maxNodes {
 			log.Fatal("invalid node port range")
@@ -124,6 +129,10 @@ func runCluster(ctx context.Context, run int64, drive func(*cluster) error) erro
 }
 
 func runClusterOn(ctx context.Context, run int64, ports portRange, drive func(*cluster) error) error {
+	return runWithNodes(ctx, run, ports, initialNodes, drive)
+}
+
+func runWithNodes(ctx context.Context, run int64, ports portRange, members membership, drive func(*cluster) error) error {
 	cfg := registryConfig(run)
 	discovery, err := etcd.NewEtcdDiscovery(cfg)
 	if err != nil {
@@ -144,13 +153,13 @@ func runClusterOn(ctx context.Context, run int64, ports portRange, drive func(*c
 			c.client.Close()
 		}
 	}()
-	for _, name := range initialNodes {
+	for _, name := range members {
 		if err := c.start(name); err != nil {
 			return err
 		}
 	}
 
-	if err := ports.waitForNodes(group, discovery); err != nil {
+	if err := ports.waitForNodes(group, discovery, members); err != nil {
 		return err
 	}
 	c.client, err = client.NewDiscoveryClient(
@@ -165,7 +174,7 @@ func runClusterOn(ctx context.Context, run int64, ports portRange, drive func(*c
 	if err != nil {
 		return err
 	}
-	if err := c.verifyRoundRobin(); err != nil {
+	if err := c.verifyRoundRobin(len(members)); err != nil {
 		return err
 	}
 	if drive != nil {
@@ -175,7 +184,7 @@ func runClusterOn(ctx context.Context, run int64, ports portRange, drive func(*c
 	return nil
 }
 
-func (p portRange) waitForNodes(ctx context.Context, discovery *etcd.EtcdDiscovery) error {
+func (p portRange) waitForNodes(ctx context.Context, discovery *etcd.EtcdDiscovery, members membership) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -186,30 +195,31 @@ func (p portRange) waitForNodes(ctx context.Context, discovery *etcd.EtcdDiscove
 			if ctx.Err() != nil {
 				err = context.Cause(ctx)
 			}
-			return fmt.Errorf("discover %s at %v: %w", service, initialNodes, err)
+			return fmt.Errorf("discover %s at %v: %w", service, members, err)
 		}
 		found := p.nodeNames(instances)
-		if slices.Equal(found, initialNodes) {
+		if slices.Equal(found, members) {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("waiting for registration (want %v, found %q): %w", initialNodes, found, context.Cause(ctx))
+			return fmt.Errorf("waiting for registration (want %v, found %q): %w", members, found, context.Cause(ctx))
 		case <-ticker.C:
 		}
 	}
 }
 
-func (c *cluster) verifyRoundRobin() error {
+func (c *cluster) verifyRoundRobin(size int) error {
 	counts := make(map[string]int)
 	var order []string
-	for i := 0; i < 60; i++ {
+	calls := max(60, 2*size)
+	for i := 0; i < calls; i++ {
 		result := c.ping(defaultSettings, false)
 		if result.err != nil {
 			return fmt.Errorf("Ping #%d: %w", i+1, result.err)
 		}
 		name := result.selected
-		if i < len(initialNodes) {
+		if i < size {
 			if counts[name] > 0 {
 				return fmt.Errorf("Ping #%d: duplicate node %s in first rotation", i+1, name)
 			}
@@ -219,6 +229,6 @@ func (c *cluster) verifyRoundRobin() error {
 		}
 		counts[name]++
 	}
-	log.Printf("Playground.Ping: 60/60 successful, rotation %v, counts %v", order, counts)
+	log.Printf("Playground.Ping: %d/%d successful, rotation %v, counts %v", calls, calls, order, counts)
 	return nil
 }

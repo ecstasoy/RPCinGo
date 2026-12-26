@@ -1,16 +1,21 @@
 "use strict";
 
 // Compare equal prefixes of four independent runs, never the rolling counters.
-// The last 30 hash calls are a separate pass after B left the candidate set.
+// The final pass of hash calls is recorded after B left the candidate set.
 const comparison = (() => {
   let timer, loading = false, selectedKey, defaultKey;
   function selection() {
     if ($("compare-data").hidden || $("compare").hidden) return;
-    return {sample: +seek.value, key:selectedKey===defaultKey ? undefined : selectedKey+1};
+    return {sample: +seek.value, total:+seek.max, key:selectedKey===defaultKey ? undefined : selectedKey+1};
   }
   const seek = $("compare-seek");
-  const nodes = ["A","B","C"];
-  const count = 30;
+  let nodes, count;
+  function mark(el, node) {
+    el.dataset.node = node;
+    const i = nodes.indexOf(node);
+    if (i>2) el.style.setProperty("--node","hsl("+Math.round(i*137.508%360)+" 52% 45%)");
+    return el;
+  }
   const element = (tag, text, cls) => {
     const el = document.createElement(tag);
     if (text !== undefined) el.textContent = text;
@@ -39,11 +44,16 @@ const comparison = (() => {
     const strip = element("div",undefined,"picks");
     const bar = element("div",undefined,"split-bar");
     const totals = element("div",undefined,"split-counts");
+    const many = nodes.length>3;
+    if (many) {
+      bar.classList.add("histogram");
+      totals.classList.add("coverage");
+      if (run.weights) title.title=nodes.map((name,i)=>name+" × "+run.weights[i]).join(" · ");
+    }
     for(const node of nodes) {
       const part = element("span");
-      part.dataset.node = node;
-      bar.append(part);
-      totals.append(element("span"));
+      if (!many) totals.append(element("span"));
+      bar.append(mark(part,node));
     }
     const split = element("div",undefined,"split");
     split.append(bar,totals);
@@ -53,17 +63,29 @@ const comparison = (() => {
       const calls = run.frames.slice(0,n).map(f=>f.call);
       strip.replaceChildren(...calls.slice(-12).map(c=>{
         const cell = element("span",c.node);
-        cell.dataset.node = c.node;
+        mark(cell,c.node);
         cell.title = "#"+c.number+" → "+c.node;
         return cell;
       }));
-      const counts = nodes.map(node=>calls.filter(c=>c.node===node).length);
+      const counts = Object.fromEntries(nodes.map(node=>[node,0]));
+      for (const call of calls) counts[call.node]++;
+      const peak = Math.max(...Object.values(counts));
       nodes.forEach((node,i)=>{
-        bar.children[i].style.width = counts[i]*100/n+"%";
-        const text = node+" "+counts[i];
-        totals.children[i].textContent = text;
-        totals.children[i].title = text+" · "+pct(counts[i]/n);
+        const part=bar.children[i];
+        const text=node+" "+counts[node];
+        part.title=text+" · "+pct(counts[node]/n);
+        if (many) {
+          part.style.height=counts[node]*100/peak+"%";
+        } else {
+          part.style.width=counts[node]*100/n+"%";
+          totals.children[i].textContent=text;
+          totals.children[i].title=part.title;
+        }
       });
+      if (many) {
+        const covered=nodes.filter(node=>counts[node]>0).length;
+        totals.textContent=(en?"Hit ":"覆盖 ")+covered+"/"+nodes.length+(en?" · Max ":" · 最高 ")+peak;
+      }
     };
   }
 
@@ -75,10 +97,10 @@ const comparison = (() => {
     const after = run.frames.at(i-count).call;
     const angle = position=>position/4294967296*2*Math.PI;
     const point = (r,a)=>[130+r*Math.sin(a),130-r*Math.cos(a)];
-    const path = (r,a)=>point(r,a).join(" ");
+    const path = (r,a)=>point(r,a).map(x=>x.toFixed(2)).join(" ");
     graphic.replaceChildren();
     for (const [radius,removed] of [[113,false],[89,true]]) {
-      const lines = {A:"",B:"",C:""};
+      const lines = Object.fromEntries(nodes.map(node=>[node,""]));
       const positions = run.ring.filter(p=>!removed || p.node!=="B");
       const hit = positions.find(p=>p.position>=before.position) || positions[0];
       for(const p of positions) {
@@ -87,10 +109,10 @@ const comparison = (() => {
       }
       for(const node of nodes) {
         const ticks = svg("path",{d:lines[node],"data-node":node,"stroke-width":1.45});
-        graphic.append(ticks);
+        graphic.append(mark(ticks,node));
       }
       const [cx,cy] = point(radius,angle(hit.position));
-      graphic.append(svg("circle",{cx,cy,r:5,"data-node":hit.node,"stroke-width":2}));
+      graphic.append(mark(svg("circle",{cx,cy,r:5,"stroke-width":2}),hit.node));
     }
     const a = angle(before.position);
     graphic.append(svg("path",{d:"M"+path(67,a)+"L"+path(128,a),stroke:"var(--ink)","stroke-width":1.4}));
@@ -116,10 +138,10 @@ const comparison = (() => {
       b.onclick=()=>drawRing(run,i);
       $("key-grid").append(b);
     }
-    $("moved").textContent = en ? moved.length+" of 30 keys moved" : "30 个键中有 "+moved.length+" 个迁移";
+    $("moved").textContent = en ? moved.length+" of "+count+" keys moved" : count+" 个键中有 "+moved.length+" 个迁移";
     $("ring-caption").textContent = en
-      ? "Each tick is a virtual node. Follow the key clockwise to the next tick. Removing B leaves only A and C."
-      : "每条刻度代表一个虚拟节点。从键的位置顺时针找到第一个刻度，即为选址结果。摘除 B 后，环上只剩 A 和 C。";
+      ? "Each tick is a virtual node. Follow the key clockwise to the next tick. Removing B leaves "+(nodes.length-1)+" nodes."
+      : "每条刻度代表一个虚拟节点。从键的位置顺时针找到第一个刻度，即为选址结果。摘除 B 后还剩 "+(nodes.length-1)+" 个节点。";
     defaultKey=moved[0]??0;
     const key=Number(new URLSearchParams(location.search).get("key"));
     drawRing(run,Number.isInteger(key) && key>=1 && key<=count ? key-1 : defaultKey);
@@ -130,30 +152,38 @@ const comparison = (() => {
     try {
       const runs=await Promise.all(["baseline","random","weighted","hash"].map(player.load));
       if (env.signal?.aborted) return;
-      const hints = en ? ["In sequence","Uniform draw","Weights 3 : 2 : 1","30 keys × 3"] : ["依次轮转","等概率抽取","权重 3 : 2 : 1","30 个键 × 3 轮"];
+      nodes=runs[0].frames[0].nodes.map(node=>node.name);
+      const total=runs[0].frames.length;
+      count=total/3;
+      seek.max=total;
+      $("compare-params").textContent=nodes.length+(en?" nodes · ":" 个节点 · ")+total+(en?" calls per policy":" 次调用 / 策略")+" · "+runs[0].rate+" req/s";
+      const weights=nodes.length===3?"3 : 2 : 1":nodes.length%3?"3,2,1 … 2":"3,2,1 …";
+      const hints=en ? ["In sequence","Uniform draw","Weights "+weights,count+" keys × 3"] : ["依次轮转","等概率抽取","权重 "+weights,count+" 个键 × 3 轮"];
       $("compare-rows").replaceChildren();
       $("key-grid").replaceChildren();
       const rows=runs.map((run,i)=>buildRow(run,hints[i]));
       function paint(n) {
         seek.value=n;
-        $("compare-count").textContent=n+" / 90";
+        $("compare-count").textContent=n+" / "+total;
         for(const row of rows) row(n);
-        if(n===90) pause();
+        if(n===total) pause();
+        else if(!timer) player.syncLocation();
       }
       seek.oninput=()=>{pause();paint(+seek.value)};
       $("compare-play").onclick=()=>{
         if (timer) return pause();
         if (seek.value===seek.max) paint(1);
         $("compare-play").textContent=tx("暂停");
-        timer=setInterval(()=>paint(+seek.value+1),110);
+        timer=setInterval(()=>paint(+seek.value+1),Math.min(110,16000/total));
       };
       document.addEventListener("visibilitychange",()=>{if(document.hidden)pause()},listenerOptions);
       buildRing(runs[3]);
       const n=Number(new URLSearchParams(location.search).get("sample"));
-      paint(Number.isInteger(n) && n>=1 && n<=90 ? n : 90);
+      paint(Number.isInteger(n) && n>=1 && n<=total ? n : total);
       pause();
       $("compare-status").hidden=true;
       $("compare-data").hidden=false;
+      player.syncLocation();
     } catch {
       $("compare-status").textContent=en?"Comparison unavailable. Check the recordings and retry.":"对比数据不可用，请检查录制文件后重试。";
     } finally {loading=false}

@@ -463,3 +463,21 @@ footer {padding:24px 0 44px;font:12px/1.65 var(--mono)}
   .rpc-root[lang=en] #experiments {display:grid;grid-template-columns:1fr 1fr}
   .rpc-root[lang=en] #strategy {grid-column:1/-1;width:100%;max-width:none;padding-inline:9px}
 }
+
+/* Recorded clusters have fixed, independently captured sizes. */
+.reading #replay-sizes {display:none}
+#replay-sizes {display:flex;align-items:center;gap:5px;margin:0 0 14px;color:var(--soft);font-size:13px}
+#replay-sizes span {margin-right:6px}
+#replay-sizes button {height:31px;min-width:40px;padding:0 8px;font:13px var(--mono);border:1px solid var(--edge);background:var(--paper)}
+#replay-sizes [aria-pressed=true] {color:var(--accent);border-color:var(--wire);background:var(--tint)}
+.split-bar.histogram {height:36px;align-items:end;justify-content:space-around;border-bottom:1px solid var(--edge)}
+.histogram span {flex:1;max-width:8%;background:var(--accent)}
+.histogram span:hover {background:var(--node)}
+.coverage {color:var(--soft)}
+#key-grid {max-height:241px;overflow-y:auto}
+#key-grid button {min-width:0}
+@container (max-width:420px) {
+  #key-grid {grid-template-columns:repeat(8,minmax(0,1fr))}
+  .picks span {font-size:10px}
+  .coverage {font-size:10px}
+}

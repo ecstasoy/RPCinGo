@@ -58,6 +58,7 @@
     <div class="tools"><button id="help"><svg><use href="#book"/></svg><span class="live-only">使用指南</span><span class="replay-only">指南与本地运行</span></button><a href="https://github.com/ecstasoy/RPCinGo">GitHub ↗</a></div>
   </div>
   <div id="warning" role="alert" hidden></div>
+  <div id="replay-sizes" role="group" aria-label="集群规模" hidden><span>集群规模</span></div>
   <section id="player" class="replay-only" aria-label="实验回放">
     <div class="record-head">
       <div id="experiments" role="group" aria-label="选择录制场景">
@@ -111,10 +112,10 @@
   <section id="compare" class="replay-only" hidden>
     <p id="compare-status" role="status">正在读取实验记录…</p>
     <div id="compare-data" hidden>
-      <div class="compare-heading"><h2>请求分配</h2><span>3 个节点 · 每种策略各 90 次调用 · 30 req/s</span></div>
+      <div class="compare-heading"><h2>请求分配</h2><span id="compare-params"></span></div>
       <div class="compare-transport">
         <button class="primary" id="compare-play">重播</button>
-        <input id="compare-seek" type="range" aria-label="对比前 N 次调用" min="1" max="90" value="90">
+        <input id="compare-seek" type="range" aria-label="对比前 N 次调用" min="1">
         <output id="compare-count" for="compare-seek"></output>
       </div>
       <div class="compare-head"><span>负载均衡</span><span>最近 12 次选址</span><span>累计分配</span></div>
@@ -251,7 +252,7 @@
   <div class="bar"><h2 id="guide-title">使用指南</h2><button id="dismiss" aria-label="关闭指南"><svg><use href="#close"/></svg></button></div>
   <div class="guide replay-only">
     <h3>浏览实测记录</h3><p>选择场景，播放或拖动时间轴。左右箭头逐次切换调用，也可以直接跳到关键请求。监控数据按最近 3 秒滚动统计，回退时同步还原。</p>
-    <h3>策略对比</h3><p>每种策略分别录制 90 次成功调用，按调用序号同步对比。哈希实验还在 B 摘除后重放同一组键，等待摘除时的探测请求不计入分布。</p>
+    <h3>策略对比</h3><p>选择集群规模，按调用序号对比四种策略下相同数量的成功调用。哈希实验还在 B 摘除后重放同一组键，等待摘除时的探测请求不计入分布。</p>
     <h3>拆解一条调用</h3><p>点击链路步骤或「逐步回放」会暂停实验。调用总耗时、候选顺序、选中节点与结果来自实测，步骤顺序结合源码解释，动画时长不代表分段耗时。监控中的连线表示流量方向。</p>
     <h3>在本机运行</h3><p>安装 Go 1.25 以上版本并启动本地 etcd，在 RPCinGo 仓库根目录执行下面的命令，再打开终端打印的地址，即可调整集群和注入故障。</p>
     <pre>go run ./examples/playground</pre><a href="https://github.com/ecstasoy/RPCinGo" target="_blank" rel="noopener">获取 RPCinGo ↗</a>

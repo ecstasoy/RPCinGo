@@ -11,6 +11,31 @@ const player = (() => {
   const seconds = us => (us / 1e6).toFixed(2);
   const seek = $("seek");
 
+  let size = 3;
+  const file = name => "data/"+name+(size===3?"":"-"+size)+".json";
+  function chooseSize() {
+    const sizes = [...new Set(manifest.scenarios.map(s=>s.size))];
+    const requested = Number(new URLSearchParams(location.search).get("nodes"));
+    if (sizes.includes(requested)) size = requested;
+    manifest.scenarios = manifest.scenarios.filter(s=>s.size===size);
+    const group = $("replay-sizes");
+    for (const n of sizes) {
+      const b = document.createElement("button");
+      b.textContent = n;
+      b.setAttribute("aria-pressed", n===size);
+      b.onclick = ()=>{
+        if (n===size) return;
+        const url = new URL(location.href);
+        url.searchParams.set("nodes", n);
+        if (scenario) url.searchParams.set("scenario", scenario.name);
+        for (const key of ["call","sample","key"]) url.searchParams.delete(key);
+        location.assign(url);
+      };
+      group.append(b);
+    }
+    group.hidden = false;
+  }
+
   async function read(path) {
     const response = await fetch(asset(path), listenerOptions);
     if (!response.ok) throw new Error(path);
@@ -28,9 +53,9 @@ const player = (() => {
     if (runs.has(name)) return runs.get(name);
     const entry = manifest.scenarios.find(s=>s.name===name);
     if (!entry) throw new Error(name);
-    const pending = read("data/"+name+".json").then(x=>{
-      if (x.name!==name || !x.frames?.length || x.frames.length!==entry.calls ||
-          x.frames.some((f,i)=>f.call?.number!==i+1 || !f.nodes?.length || !f.breaker || !f.traffic || !(f.atUs>=0))) throw new Error(name);
+    const pending = read(file(name)).then(x=>{
+      if (x.name!==name || (manifest.version===3 && x.size!==size) || !x.frames?.length || x.frames.length!==entry.calls ||
+          x.frames.some((f,i)=>f.call?.number!==i+1 || f.nodes?.length!==size || !f.breaker || !f.traffic || !(f.atUs>=0))) throw new Error(name);
       x.events = x.frames.flatMap((f,i)=>(f.events||[]).map(e=>({...e,frame:i,timestamp:e.atUs/1000})));
       return x;
     });
@@ -120,16 +145,17 @@ const player = (() => {
       add("半开探测",f=>f.breaker.state==="HALF_OPEN");
       add("恢复放行",f=>f.call.before==="HALF_OPEN" && f.call.after==="CLOSED");
     } else if (x.name==="hash") {
-      add("同键再次选址",f=>f.call.number===31);
+      const keys = manifest.scenarios.find(s=>s.name==="baseline").calls/3;
+      add("同键再次选址",f=>f.call.number===keys+1);
       add("B 进程退出",f=>f.down==="B");
       add("候选集移除 B",f=>!f.nodes[1].candidate);
-      add("重新映射 30 个键",f=>f.call.number===x.frames.length-29);
+      add(en?"Remap "+keys+" keys":"重新映射 "+keys+" 个键",f=>f.call.number===x.frames.length-keys+1);
     } else if (x.name==="random" || x.name==="weighted") {
       add("前 6 次调用",f=>f.call.number===6);
       add("前 30 次调用",f=>f.call.number===30);
-      add("全部 90 次调用",f=>f.call.number===90);
+      add(en?"All "+x.frames.length+" calls":"全部 "+x.frames.length+" 次调用",f=>f===x.frames.at(-1));
     } else {
-      add("完成首轮选址",f=>f.call.number===3);
+      add("完成首轮选址",f=>f.call.number===size);
       add("轮询结束",f=>f===x.frames.at(-1));
     }
     $("jump").replaceChildren(...options);
@@ -159,7 +185,7 @@ const player = (() => {
     strategy.classList.toggle("chosen",!!strategy.value);
     for (const b of buttons) b.setAttribute("aria-pressed",b.dataset.run===name);
     try {
-      const path = "data/"+name+".json";
+      const path = file(name);
       const x = await load(name);
       if (id!==request) return;
       scenario = x;
@@ -180,14 +206,15 @@ const player = (() => {
     body.classList.add("no-record");
     try {
       manifest = await read("manifest.json");
-      if (![1,2].includes(manifest.version) || !manifest.sha256 || !Array.isArray(manifest.scenarios)) throw new Error("version");
+      if (![1,2,3].includes(manifest.version) || !manifest.sha256 || !Array.isArray(manifest.scenarios)) throw new Error("version");
+      if (manifest.version===3) chooseSize();
       $("time").textContent = manifest.recordedAt.slice(0,10);
       env.signal?.throwIfAborted();
       loadSources();
       strategy.disabled=false;
       strategy.onchange=()=>select(strategy.value);
       const tab=root.querySelector('a[href="#compare"]');
-      if(manifest.version===2) tab.hidden=false;
+      if(manifest.version>=2) tab.hidden=false;
       else for(const o of strategy.options) if(o.value && o.value!=="baseline")o.remove();
       showPage();
       for (const b of buttons) {
